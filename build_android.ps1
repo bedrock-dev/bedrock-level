@@ -3,11 +3,13 @@ param(
     [string]$NdkRoot = "",
     [string]$AndroidAbi = "arm64-v8a",
     [string]$AndroidPlatform = "android-21",
-    [int]$Jobs = 18,
+    [ValidateRange(0, 256)]
+    [int]$Jobs = 0,
     [switch]$Clean
 )
 
 $ErrorActionPreference = "Stop"
+if ($Jobs -eq 0) { $Jobs = [Environment]::ProcessorCount }
 
 $source_dir = $PSScriptRoot
 if ([System.IO.Path]::IsPathRooted($BuildDir)) {

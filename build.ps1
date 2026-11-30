@@ -1,9 +1,10 @@
 param(
-    [ValidateRange(1, 256)]
-    [int]$Jobs = 18
+    [ValidateRange(0, 256)]
+    [int]$Jobs = 0
 )
 
 $ErrorActionPreference = "Stop"
+if ($Jobs -eq 0) { $Jobs = [Environment]::ProcessorCount }
 $source_dir = $PSScriptRoot
 $build_dir = Join-Path $source_dir "build"
 
