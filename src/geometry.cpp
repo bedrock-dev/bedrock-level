@@ -37,6 +37,12 @@ namespace bl {
         return mt() % 10 == 0;
     }
 
+    std::string block_pos::to_string() const {
+        return std::to_string(this->x) + ", " + std::to_string(this->y) + ", " + std::to_string(this->z);
+    }
+
+    std::string block_box::to_string() const { return "(" + min_pos.to_string() + ")-(" + max_pos.to_string() + ")"; }
+
     chunk_pos block_pos::to_chunk_pos() const {
         auto cx = x < 0 ? x - 15 : x;
         auto cz = z < 0 ? z - 15 : z;

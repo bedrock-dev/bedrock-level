@@ -44,6 +44,8 @@ namespace bl {
         block_pos() = default;
         block_pos(int xx, int yy, int zz) : x(xx), y(yy), z(zz) {}
 
+        [[nodiscard]] std::string to_string() const;
+
         [[nodiscard]] chunk_pos to_chunk_pos() const;
 
         [[nodiscard]] chunk_pos in_chunk_offset() const;
@@ -74,6 +76,8 @@ namespace bl {
 
         block_box() = default;
         block_box(const block_pos& minimum, const block_pos& maximum) : min_pos(minimum), max_pos(maximum) {}
+
+        [[nodiscard]] std::string to_string() const;
 
         [[nodiscard]] static block_box from_min_and_size(const block_pos& minimum, int size_x, int size_y, int size_z) noexcept {
             return {{minimum.x, minimum.y, minimum.z}, {minimum.x + size_x, minimum.y + size_y, minimum.z + size_z}};
