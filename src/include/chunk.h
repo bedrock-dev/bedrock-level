@@ -2,6 +2,7 @@
 #define BEDROCK_LEVEL_CHUNK_H
 
 #include <map>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
@@ -19,6 +20,14 @@ namespace bl {
 
     class bedrock_level;
 
+    struct chunk_load_timings {
+        int64_t raw_read_ns{0};
+        int64_t subchunk_decode_ns{0};
+        int64_t biome_decode_ns{0};
+        int64_t actor_decode_ns{0};
+        int64_t other_decode_ns{0};
+    };
+
     class chunk {
        public:
         friend class bedrock_level;
@@ -26,6 +35,9 @@ namespace bl {
 
        public:
         block_appearance get_block_with_color(int cx, int y, int cz, int layer = 0);
+
+        /// Palette entry without copying; valid only while the chunk is not modified or destroyed.
+        [[nodiscard]] const palette_entry* get_block_entry(int cx, int y, int cz, int layer = 0) const;
 
         /// Block name without copying (lives as long as the chunk); "minecraft:unknown" on miss
         [[nodiscard]] const std::string& get_block_name(int cx, int y, int cz, int layer = 0);
@@ -89,6 +101,7 @@ namespace bl {
 
         /// On-disk format and layout inherited by new sub-chunks.
         [[nodiscard]] LevelChunkFormat chunk_format() const { return this->chunk_format_; }
+        [[nodiscard]] const chunk_load_timings& load_timings() const { return this->load_timings_; }
 
        public:
         bool load_from_raw_chunk(const bl::raw_chunk& rc, chunk_load_policy policy = chunk_load_policy::All);
@@ -129,6 +142,7 @@ namespace bl {
 
         bl::hardcoded_spawn_area_list HSAs_;
         LevelChunkFormat chunk_format_{LevelChunkFormat::V1_18_3IndividualActorStorage};
+        chunk_load_timings load_timings_;
     };
 }  // namespace bl
 

@@ -89,12 +89,17 @@ namespace bl {
                     return chunk_load_policy::Actor;
                 case chunk_key::PendingTicks:
                     return chunk_load_policy::PendingTick;
+                case chunk_key::HardCodedSpawnAreas:
+                    return chunk_load_policy::HSA;
                 default:
                     return chunk_load_policy::Others;
             }
         };
         for (auto kt : keys) {
-            if (!has_flag(policy, flagFor(kt))) continue;
+            const auto required = flagFor(kt);
+            // Preserve the old Others behavior for callers that have not adopted HSA yet.
+            if (!has_flag(policy, required) && !(kt == chunk_key::HardCodedSpawnAreas && has_flag(policy, chunk_load_policy::Others)))
+                continue;
             bl::chunk_key key{kt, this->pos_};
             std::string raw;
             if (level.load_raw(key.to_raw(), raw) && !raw.empty()) {

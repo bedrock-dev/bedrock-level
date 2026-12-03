@@ -3,6 +3,7 @@
 #include <float.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <set>
 #include <string>
@@ -32,6 +33,13 @@ namespace bl {
 
         // Payload of the FinalizedState key: a little-endian int32, 2 meaning the chunk is done.
         const std::string FINALIZED_STATE_PAYLOAD{'\x02', '\0', '\0', '\0'};
+
+        template <typename Fn>
+        int64_t elapsed_ns(Fn&& fn) {
+            const auto begin = std::chrono::steady_clock::now();
+            fn();
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count();
+        }
     }  // namespace
 
     void chunk::map_y_to_subchunk(int y, int& index, int& offset) {
@@ -51,8 +59,16 @@ namespace bl {
         return it->second->get_block_with_color(cx, offset, cz, layer);
     }
 
+    const palette_entry* chunk::get_block_entry(int cx, int y, int cz, int layer) const {
+        int index;
+        int offset;
+        map_y_to_subchunk(y, index, offset);
+        const auto it = this->sub_chunks_.find(index);
+        return it == this->sub_chunks_.end() ? nullptr : it->second->get_block_entry(cx, offset, cz, layer);
+    }
+
     const std::string& chunk::get_block_name(int cx, int y, int cz, int layer) {
-        static const std::string unknown = "minecraft:unknown";
+        static const std::string unknown{UNKNOWN_BLOCK_NAME};
         int index;
         int offset;
         map_y_to_subchunk(y, index, offset);
@@ -354,30 +370,33 @@ namespace bl {
 
     bool chunk::load_data(bedrock_level& level, chunk_load_policy policy) {
         if (this->loaded()) return true;
+        this->load_timings_ = {};
         bl::raw_chunk rc(this->pos_);
-        if (!rc.read(level, policy)) return false;
+        bool read_ok = false;
+        this->load_timings_.raw_read_ns = elapsed_ns([&] { read_ok = rc.read(level, policy); });
+        if (!read_ok) return false;
         return this->load_from_raw_chunk(rc, policy);
     }
 
     bool chunk::load_from_raw_chunk(const bl::raw_chunk& rc, chunk_load_policy policy) {
         this->chunk_format_ = rc.chunk_format();
         if (has_flag(policy, chunk_load_policy::Terrain)) {
-            this->load_subchunks(rc);
-            this->load_biomes(rc);
+            this->load_timings_.subchunk_decode_ns += elapsed_ns([&] { this->load_subchunks(rc); });
+            this->load_timings_.biome_decode_ns += elapsed_ns([&] { this->load_biomes(rc); });
         }
         if (has_flag(policy, chunk_load_policy::Actor)) {
-            this->load_entities(rc);
+            this->load_timings_.actor_decode_ns += elapsed_ns([&] { this->load_entities(rc); });
             this->entities_loaded_ = true;
         }
         if (has_flag(policy, chunk_load_policy::BlockActor)) {
-            this->load_block_entities(rc);
+            this->load_timings_.other_decode_ns += elapsed_ns([&] { this->load_block_entities(rc); });
             this->block_entities_loaded_ = true;
         }
         if (has_flag(policy, chunk_load_policy::PendingTick)) {
-            this->load_pending_ticks(rc);
+            this->load_timings_.other_decode_ns += elapsed_ns([&] { this->load_pending_ticks(rc); });
         }
-        if (has_flag(policy, chunk_load_policy::Others)) {
-            this->load_hsa(rc);
+        if (has_flag(policy, chunk_load_policy::HSA) || has_flag(policy, chunk_load_policy::Others)) {
+            this->load_timings_.other_decode_ns += elapsed_ns([&] { this->load_hsa(rc); });
         }
         this->loaded_ = true;
         return this->loaded_;
@@ -393,20 +412,21 @@ namespace bl {
     int chunk::get_height(int cx, int cz) { return this->d3d_.height(cx, cz); }
 
     std::pair<int, int> chunk::get_top_y(int cx, int cz, int max_y) {
-        const auto [min_y, _max] = get_y_range();
+        const int min_y = get_y_range().first;
         int top_y = min_y - 1;
         int solid_y = min_y - 1;
 
-        for (int y = max_y; y >= min_y; y--) {
-            const auto& name = get_block_name(cx, y, cz);  // no per-block string copy
-            if (name == "minecraft:unknown") continue;
-            if (top_y < min_y && !is_air_block_name(name)) {
-                top_y = y;
+        // Walk sub-chunks so each Y does not perform a separate std::map lookup.
+        for (auto sub = this->sub_chunks_.rbegin(); sub != this->sub_chunks_.rend() && max_y >= min_y; ++sub) {
+            if (!sub->second) continue;
+            const int sub_min_y = sub->first * 16;
+            for (int y = std::min(max_y, sub_min_y + 15); y >= std::max(min_y, sub_min_y); --y) {
+                const auto* entry = sub->second->get_block_entry(cx, y - sub_min_y, cz);
+                if (!entry || entry->is_unknown) continue;
+                if (top_y < min_y && !entry->is_air) top_y = y;
+                if (!entry->is_air && !entry->is_water && solid_y < min_y) solid_y = y;
+                if (top_y >= min_y && solid_y >= min_y) return {top_y, solid_y};
             }
-            if (!is_air_block_name(name) && name != "minecraft:water" && solid_y < min_y) {
-                solid_y = y;
-            }
-            if (top_y >= min_y && solid_y >= min_y) break;
         }
 
         return {top_y, solid_y};

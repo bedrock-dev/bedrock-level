@@ -243,7 +243,7 @@ namespace bl {
         for (int layer = 0; layer < static_cast<int>(layers_.size()); ++layer) {
             const auto* entry = palette_entry_at(rx, ry, rz, layer);
             if (!entry) continue;
-            if (!is_air_block_name(entry->name) && entry->name != "minecraft:unknown") return true;
+            if (!is_air_block_name(entry->name) && !is_unknown_block_name(entry->name)) return true;
         }
         return false;
     }
@@ -292,7 +292,7 @@ namespace bl {
     }
 
     const std::string& sub_chunk::get_block_name(int rx, int ry, int rz, int layer) {
-        static const std::string unknown = "minecraft:unknown";
+        static const std::string unknown{UNKNOWN_BLOCK_NAME};
         const auto* entry = this->palette_entry_at(rx, ry, rz, layer);
         return entry ? entry->name : unknown;
     }
@@ -305,25 +305,7 @@ namespace bl {
     block_appearance sub_chunk::get_block_with_color(int rx, int ry, int rz, int layer) {
         const auto* entry = this->palette_entry_at(rx, ry, rz, layer);
         if (!entry) return {};
-
-        using bl::nbt::string_tag, bl::nbt::compound_tag;
-        // Prefer color, then flower_type for legacy multi-color blocks.
-        static constexpr const char* STATE_KEYS[] = {"color", "flower_type"};
-
-        std::string extra_tag;
-        if (auto* stat_tag = entry->tag->get("states"); stat_tag) {
-            if (auto* st = stat_tag->as<compound_tag*>(); st) {
-                for (auto* key : STATE_KEYS) {
-                    auto* state_value = st->get(key);
-                    if (!state_value) continue;
-                    if (auto* sv = state_value->as<string_tag*>(); sv && !sv->value.empty()) {
-                        extra_tag = sv->value;
-                        break;
-                    }
-                }
-            }
-        }
-        return {entry->name, bl::get_block_by_name_tag(entry->name, extra_tag)};
+        return {entry->name, entry->base_color, entry->tint_kind, entry->runtime_id, entry->is_air, entry->is_water, entry->is_unknown};
     }
 
     const palette_entry* sub_chunk::palette_entry_at(int rx, int ry, int rz, int layer) const {

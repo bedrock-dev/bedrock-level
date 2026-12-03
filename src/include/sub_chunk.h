@@ -28,8 +28,13 @@ namespace bl {
     }
 
     struct block_appearance {
-        std::string name{"minecraft:unknown"};
+        std::string name{UNKNOWN_BLOCK_NAME};
         bl::color color{173, 8, 172, 255};
+        bl::biome_tint_kind tint_kind{bl::biome_tint_kind::none};
+        int runtime_id{-1};
+        bool is_air{false};
+        bool is_water{false};
+        bool is_unknown{true};
     };
 
     class sub_chunk {
@@ -80,6 +85,10 @@ namespace bl {
         nbt::compound_tag* get_block_raw(int rx, int ry, int rz, int layer);
 
         block_appearance get_block_with_color(int rx, int ry, int rz, int layer);
+
+        const palette_entry* get_block_entry(int rx, int ry, int rz, int layer = 0) const {
+            return this->palette_entry_at(rx, ry, rz, layer);
+        }
 
         /// Write a block, creating missing layers as needed.
         void set_block(int rx, int ry, int rz, const nbt::compound_tag* tag, int layer_index = 0);

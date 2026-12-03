@@ -8,6 +8,22 @@
 namespace bl {
     namespace {
         constexpr auto BLOCK_NUM = 16 * 16 * 16;
+
+        std::string blockStateTag(const nbt::compound_tag* tag) {
+            static constexpr const char* STATE_KEYS[] = {"color", "flower_type"};
+            if (!tag) return {};
+            auto* states_tag = tag->get("states");
+            if (!states_tag) return {};
+            auto* states = states_tag->as<nbt::compound_tag*>();
+            if (!states) return {};
+            for (auto* key : STATE_KEYS) {
+                auto* value = states->get(key);
+                if (!value) continue;
+                auto* string = value->as<nbt::string_tag*>();
+                if (string && !string->value.empty()) return string->value;
+            }
+            return {};
+        }
     }  // namespace
 
     std::vector<uint16_t> read_block_indices(std::span<const byte_t> stream, int& read, uint8_t& bits, uint32_t& palette_len) {
@@ -116,13 +132,19 @@ namespace bl {
         entry.tag = tag;
         tag->remove("version");  // remove version tag(compatibility for color table)
         // pre-resolve block name so per-block lookups become O(1) indexing
-        std::string name{"minecraft:unknown"};
+        std::string name{UNKNOWN_BLOCK_NAME};
         if (auto* name_tag = tag->get("name"); name_tag) {
             if (auto* st = name_tag->as<bl::nbt::string_tag*>(); st) {
                 name = st->value;
             }
         }
         entry.name = std::move(name);
+        entry.base_color = get_block_by_name_tag(entry.name, blockStateTag(tag));
+        entry.tint_kind = block_biome_tint_kind(entry.name);
+        entry.runtime_id = block_name_to_runtime_id(entry.name);
+        entry.is_air = is_air_block_name(entry.name);
+        entry.is_water = is_water_block_name(entry.name);
+        entry.is_unknown = is_unknown_block_name(entry.name);
         return entry;
     }
 }  // namespace bl

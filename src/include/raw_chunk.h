@@ -28,9 +28,10 @@ namespace bl {
         PendingTick = 1 << 1,  // pending ticks key
         Actor = 1 << 2,        // entities (actors) + digest
         BlockActor = 1 << 3,   // block entities key
-        Others = 1 << 4,       // version keys, HSA and remaining normal keys
+        Others = 1 << 4,       // version keys and remaining normal keys
         Jigsaw = 1 << 5,       // JigsawStructureBlueprint values
-        All = Terrain | PendingTick | Actor | BlockActor | Others | Jigsaw
+        HSA = 1 << 6,          // hardcoded spawn areas
+        All = Terrain | PendingTick | Actor | BlockActor | Others | Jigsaw | HSA
     };
 
     constexpr chunk_load_policy operator|(chunk_load_policy a, chunk_load_policy b) {

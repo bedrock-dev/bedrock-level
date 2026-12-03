@@ -8,10 +8,15 @@
 #include <string_view>
 #include <vector>
 
+#include "color.h"
 #include "nbt.h"
 
 namespace bl {
+    inline constexpr std::string_view UNKNOWN_BLOCK_NAME{"minecraft:unknown"};
+
     [[nodiscard]] constexpr bool is_air_block_name(std::string_view name) noexcept { return name == "minecraft:air"; }
+    [[nodiscard]] constexpr bool is_water_block_name(std::string_view name) noexcept { return name == "minecraft:water"; }
+    [[nodiscard]] constexpr bool is_unknown_block_name(std::string_view name) noexcept { return name == UNKNOWN_BLOCK_NAME; }
     [[nodiscard]] constexpr bool is_structure_void_block_name(std::string_view name) noexcept { return name == "minecraft:structure_void"; }
 
     // Read the layer header and 4096 block indices.
@@ -19,7 +24,13 @@ namespace bl {
 
     struct palette_entry {
         bl::nbt::compound_tag* tag = nullptr;
-        std::string name{"minecraft:unknown"};
+        std::string name{UNKNOWN_BLOCK_NAME};
+        color base_color{};
+        biome_tint_kind tint_kind{biome_tint_kind::none};
+        int runtime_id{-1};
+        bool is_air{false};
+        bool is_water{false};
+        bool is_unknown{true};
     };
 
     // Read palette entries and their resolved names.
