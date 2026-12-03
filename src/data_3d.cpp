@@ -1,5 +1,6 @@
 #include "data_3d.h"
 
+#include <algorithm>
 #include <cstdio>
 
 #include "bedrock_key.h"
@@ -9,14 +10,19 @@
 
 namespace bl {
     namespace {
-        std::vector<biome> load_subchunk_biome(std::span<const byte_t> data, int& read) {
-            read = 1;
-
+        bool load_subchunk_biome(std::span<const byte_t> data, std::vector<biome>& result, int& read) {
+            read = 0;
+            if (data.empty()) return false;
             const auto* raw = data.data();
             uint8_t head = raw[0];
-            if (head == 0xff) return std::vector<biome>(4096, biome::none);
+            read = 1;
+            if (head == 0xff) {
+                result.assign(4096, biome::none);
+                return true;
+            }
 
             auto bits = static_cast<uint8_t>(head >> 1);
+            if (bits >= 32) return false;
             int index[4096]{0};
             constexpr auto BLOCK_NUM = 4096;
             int palette_len = 1;
@@ -24,25 +30,33 @@ namespace bl {
                 int bpw = 32 / bits;
                 auto word_count = BLOCK_NUM / bpw;
                 if (BLOCK_NUM % bpw != 0) word_count++;
+                const auto word_bytes = static_cast<size_t>(word_count) * sizeof(uint32_t);
+                if (word_bytes > data.size() - static_cast<size_t>(read)) return false;
                 int position = 0;
 
                 for (int wordi = 0; wordi < word_count; wordi++) {
                     const auto word = binary::read_u32_le(raw + read + wordi * 4);
+                    const auto mask = (uint32_t{1} << bits) - 1;
                     // word_count * bpw can exceed 4096 for widths such as 3, 5, and 6.
                     for (int block = 0; block < bpw && position < BLOCK_NUM; block++) {
-                        int state = (word >> ((position % bpw) * bits)) & ((1 << bits) - 1);
+                        int state = (word >> ((position % bpw) * bits)) & mask;
                         index[position] = state;
                         position++;
                     }
                 }
 
-                read += word_count << 2;
+                read += static_cast<int>(word_bytes);
+                if (data.size() - static_cast<size_t>(read) < sizeof(int32_t)) return false;
                 palette_len = static_cast<int>(binary::read_i32_le(raw + read));
                 read += 4;
             }
 
-            std::vector<biome> res(4096, bl::biome::none);
+            if (palette_len <= 0 || static_cast<size_t>(palette_len) > (data.size() - static_cast<size_t>(read)) / sizeof(int32_t))
+                return false;
+
+            result.assign(4096, bl::biome::none);
             std::vector<biome> biomes_palettes;
+            biomes_palettes.reserve(static_cast<size_t>(palette_len));
 
             for (int i = 0; i < palette_len; i++) {
                 auto biomeId = binary::read_i32_le(raw + read);
@@ -52,11 +66,11 @@ namespace bl {
 
             for (int i = 0; i < 4096; i++) {
                 if (index[i] >= 0 && index[i] < static_cast<int>(biomes_palettes.size())) {
-                    res[i] = biomes_palettes[index[i]];
+                    result[i] = biomes_palettes[static_cast<size_t>(index[i])];
                 }
             }
 
-            return res;
+            return true;
         }
 
         // Packs one biome sub-chunk in the on-disk x * 256 + z * 16 + y order.
@@ -124,9 +138,16 @@ namespace bl {
         this->use_3d_biome_maps_ = true;
         read_height_map(this->height_map_, data);
         index += 512;
+        this->biomes_.reserve(std::max(this->biomes_.size(), size_t{384}));
         while (index < static_cast<int>(len)) {
             int read = 0;
-            auto sub_chunk_biome = load_subchunk_biome(std::span<const byte_t>(data + index, len - static_cast<size_t>(index)), read);
+            std::vector<biome> sub_chunk_biome;
+            if (!load_subchunk_biome(std::span<const byte_t>(data + index, len - static_cast<size_t>(index)), sub_chunk_biome,
+                                     read) ||
+                read <= 0) {
+                LOG_F(ERROR, "Invalid biome sub-chunk data");
+                return false;
+            }
             for (int y = 0; y < 16; y++) {
                 std::array<biome, 256> layer{};
                 for (int x = 0; x < 16; x++) {
