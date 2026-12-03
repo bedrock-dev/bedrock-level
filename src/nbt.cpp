@@ -109,6 +109,8 @@ namespace bl::nbt {
         tag->value = std::vector<elem_type>(element_count, 0);
         if constexpr (sizeof(elem_type) == 1) {
             if (element_count != 0) memcpy(tag->value.data(), data.data() + 4, element_count);
+        } else if constexpr (std::endian::native == std::endian::little) {
+            if (element_count != 0) memcpy(tag->value.data(), data.data() + 4, element_count * sizeof(elem_type));
         } else {
             for (size_t i = 0; i < element_count; ++i) {
                 tag->value[i] = detail::read_scalar_le<elem_type>(data.data() + 4 + i * sizeof(elem_type));

@@ -87,6 +87,11 @@ namespace bl::nbt {
     };
     std::string tag_type_to_str(tag_type type);
 
+    namespace detail {
+        template <typename T>
+        struct tag_type_of;
+    }
+
     class abstract_tag {
        public:
         explicit abstract_tag(std::string_view key) : key_(key) {}
@@ -125,7 +130,9 @@ namespace bl::nbt {
 
         template <typename T>
         [[nodiscard]] T as() noexcept {
-            return dynamic_cast<T>(this);
+            using tag_t = std::remove_cv_t<std::remove_pointer_t<T>>;
+            if (this->type() != detail::tag_type_of<tag_t>::value) return nullptr;
+            return static_cast<T>(this);
         }
 
         template <typename T>
@@ -135,7 +142,9 @@ namespace bl::nbt {
             // reference.  The non-const overload remains type-safe; this
             // compatibility overload keeps existing read/edit call sites
             // source-compatible.
-            return dynamic_cast<T>(const_cast<abstract_tag*>(this));
+            using tag_t = std::remove_cv_t<std::remove_pointer_t<T>>;
+            if (this->type() != detail::tag_type_of<tag_t>::value) return nullptr;
+            return static_cast<T>(const_cast<abstract_tag*>(this));
         }
 
         abstract_tag* get_by_path(std::string_view path);
@@ -201,6 +210,11 @@ namespace bl::nbt {
         [[nodiscard]] size_t count(std::string_view key) const { return find(key) == end() ? 0 : 1; }
 
         void assign(abstract_tag* tag) {
+            const auto& key = tag->key();
+            if (this->vec_.empty() || this->vec_.back().first < key) {
+                this->vec_.emplace_back(key, tag);
+                return;
+            }
             auto it = lower_bound(tag->key());
             if (it != vec_.end() && it->first == tag->key()) {
                 delete it->second;
@@ -499,8 +513,9 @@ namespace bl::nbt {
         void write_payload(std::string& out) const override {
             auto size = static_cast<int32_t>(this->value.size());
             detail::append_scalar_le(out, size);
-            if constexpr (sizeof(ElemType) == 1) {
-                if (!this->value.empty()) out.append(reinterpret_cast<const char*>(this->value.data()), this->value.size());
+            if constexpr (sizeof(ElemType) == 1 || std::endian::native == std::endian::little) {
+                if (!this->value.empty())
+                    out.append(reinterpret_cast<const char*>(this->value.data()), this->value.size() * sizeof(ElemType));
             } else {
                 for (const auto value : this->value) detail::append_scalar_le(out, value);
             }
@@ -510,6 +525,38 @@ namespace bl::nbt {
     using byte_array_tag = array_tag<int8_t, ByteArray>;
     using int_array_tag = array_tag<int32_t, IntArray>;
     using long_array_tag = array_tag<int64_t, LongArray>;
+
+    namespace detail {
+        template <typename ValueType, tag_type TT, size_t ValueSize>
+        struct tag_type_of<scalar_tag<ValueType, TT, ValueSize>> {
+            static constexpr tag_type value = TT;
+        };
+
+        template <>
+        struct tag_type_of<byte_tag> {
+            static constexpr tag_type value = Byte;
+        };
+
+        template <typename ElemType, tag_type TT>
+        struct tag_type_of<array_tag<ElemType, TT>> {
+            static constexpr tag_type value = TT;
+        };
+
+        template <>
+        struct tag_type_of<string_tag> {
+            static constexpr tag_type value = String;
+        };
+
+        template <>
+        struct tag_type_of<list_tag> {
+            static constexpr tag_type value = List;
+        };
+
+        template <>
+        struct tag_type_of<compound_tag> {
+            static constexpr tag_type value = Compound;
+        };
+    }  // namespace detail
 
     enum class parse_error : std::uint8_t {
         none,

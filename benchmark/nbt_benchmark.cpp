@@ -5,12 +5,14 @@
 #include <cstdint>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace {
 
 using clock_type = std::chrono::steady_clock;
 
 bl::nbt::compound_tag make_sample(std::size_t entry_count) {
+    constexpr std::size_t array_length = 100'000;
     bl::nbt::compound_tag root("root");
 
     auto* entries = new bl::nbt::list_tag("entries");
@@ -24,6 +26,15 @@ bl::nbt::compound_tag make_sample(std::size_t entry_count) {
         entries->append(entry);
     }
     root.put(entries);
+
+    std::vector<int32_t> int_values(array_length);
+    std::vector<int64_t> long_values(array_length);
+    for (std::size_t i = 0; i < array_length; ++i) {
+        int_values[i] = static_cast<int32_t>(i);
+        long_values[i] = static_cast<int64_t>(i) * 31;
+    }
+    root.put(new bl::nbt::int_array_tag("int_values", std::move(int_values)));
+    root.put(new bl::nbt::long_array_tag("long_values", std::move(long_values)));
     return root;
 }
 
@@ -42,10 +53,23 @@ double measure_ns_per_operation(Function&& function, std::size_t iterations) {
 int main() {
     // Four children per entry plus the entry compound and the root/list nodes.
     constexpr std::size_t entry_count = 100'000;
-    constexpr std::size_t node_count = entry_count * 5 + 2;
+    constexpr std::size_t node_count = entry_count * 5 + 4;
     constexpr std::size_t iterations = 10;
     const auto sample = make_sample(entry_count);
     const auto serialized = sample.serialize();
+    bool roundtrip_ok = false;
+    {
+        auto parsed = bl::nbt::parse_one(
+            std::span<const byte_t>(reinterpret_cast<const byte_t*>(serialized.data()), serialized.size()));
+        if (parsed) {
+            roundtrip_ok = parsed.root->serialize() == serialized;
+            delete parsed.root;
+        }
+    }
+    if (!roundtrip_ok) {
+        std::cerr << "roundtrip validation failed\n";
+        return 1;
+    }
 
     volatile std::size_t serialized_bytes = 0;
     const auto serialize_ns = measure_ns_per_operation(
@@ -81,6 +105,7 @@ int main() {
               << " MiB/s, " << serialize_nodes_per_second << " nodes/s\n"
               << "  deserialize: " << deserialize_ns / 1'000'000.0 << " ms/op, " << deserialize_mib_per_second
               << " MiB/s, " << deserialize_nodes_per_second << " nodes/s\n"
-              << "  checksums:   " << serialized_bytes << ", " << parsed_bytes << '\n';
+              << "  checksums:   " << serialized_bytes << ", " << parsed_bytes << '\n'
+              << "  roundtrip:   PASS\n";
     return 0;
 }
