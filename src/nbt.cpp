@@ -11,15 +11,25 @@
 namespace bl::nbt {
 
     namespace {
-        void set_error(parse_error& error, parse_error value) noexcept {
-            if (error == parse_error::none) error = value;
+        constexpr size_t MAX_NBT_DEPTH = 128;
+
+        [[nodiscard]] size_t fixed_payload_size(tag_type type) noexcept {
+            switch (type) {
+                case Byte:
+                    return 1;
+                case Short:
+                    return 2;
+                case Int:
+                case Float:
+                    return 4;
+                case Long:
+                case Double:
+                    return 8;
+                default:
+                    return 0;
+            }
         }
     }  // namespace
-
-    std::tuple<abstract_tag*, size_t> read_nbt(std::span<const byte_t> data, parse_error& error);
-    std::tuple<compound_tag*, size_t> read_compound_value(std::span<const byte_t> data, std::string_view key, parse_error& error);
-    std::tuple<abstract_tag*, size_t> read_value_by_type(tag_type type, std::span<const byte_t> data, std::string_view key,
-                                                         parse_error& error);
 
     const char* parse_error_to_string(parse_error error) noexcept {
         switch (error) {
@@ -52,243 +62,266 @@ namespace bl::nbt {
         return name.empty() ? "UNKNOWN" : std::string(name);
     }
 
-    int read_string_view(std::span<const byte_t> data, std::string_view& value, parse_error& error) {
-        if (data.size() < 2) {
-            set_error(error, parse_error::truncated_data);
-            return 0;
-        }
-        const uint16_t len = detail::read_u16_le(data.data());
-        if (static_cast<size_t>(len) > data.size() - 2) {
-            set_error(error, parse_error::truncated_data);
-            return 0;
-        }
-        value = std::string_view(reinterpret_cast<const char*>(data.data() + 2), len);
-        return len + 2;
+    reader::reader(std::span<const byte_t> data) noexcept : data_(data) {}
+
+    void reader::fail(parse_error error) noexcept {
+        if (error_ == parse_error::none) error_ = error;
     }
 
-    int read_tag_type(std::span<const byte_t> data, tag_type& type, parse_error& error) {
-        if (data.empty()) {
-            set_error(error, parse_error::truncated_data);
-            return 0;
+    bool reader::take(size_t length, const byte_t*& value) noexcept {
+        if (length > remaining()) {
+            fail(parse_error::truncated_data);
+            return false;
         }
-        type = static_cast<tag_type>(data[0]);
-        return 1;
+        value = length == 0 ? data_.data() : data_.data() + position_;
+        position_ += length;
+        return true;
     }
 
-    template <typename TagType>
-    std::tuple<TagType*, size_t> read_scalar_value(std::span<const byte_t> data, std::string_view key, parse_error& error) {
-        using value_type = decltype(TagType::value);
-        constexpr size_t value_size = sizeof(value_type);
-        if (data.size() < value_size) {
-            set_error(error, parse_error::truncated_data);
-            return {nullptr, 0};
-        }
-        auto* tag = new TagType(key);
-        tag->value = detail::read_scalar_le<value_type>(data.data());
-        return {tag, value_size};
+    bool reader::skip(size_t length) noexcept {
+        const byte_t* ignored = nullptr;
+        return take(length, ignored);
     }
 
-    template <typename TagType>
-    std::tuple<TagType*, size_t> read_array_value(std::span<const byte_t> data, std::string_view key, parse_error& error) {
-        using elem_type = typename decltype(TagType::value)::value_type;
-        if (data.size() < 4) {
-            set_error(error, parse_error::truncated_data);
-            return {nullptr, 0};
+    bool reader::read_type(tag_type& type) noexcept {
+        const byte_t* bytes = nullptr;
+        if (!take(1, bytes)) return false;
+        const auto raw = static_cast<uint8_t>(*bytes);
+        if (raw > static_cast<uint8_t>(LongArray)) {
+            fail(parse_error::invalid_tag_type);
+            return false;
         }
-        const int32_t len = detail::read_scalar_le<int32_t>(data.data());
-        if (len < 0) {
-            set_error(error, parse_error::invalid_array_length);
-            return {nullptr, 0};
+        type = static_cast<tag_type>(raw);
+        return true;
+    }
+
+    bool reader::read_string(std::string_view& value) noexcept {
+        const byte_t* bytes = nullptr;
+        if (!take(sizeof(uint16_t), bytes)) return false;
+        const size_t length = detail::read_u16_le(bytes);
+        if (!take(length, bytes)) return false;
+        value = std::string_view(bytes, length);
+        return true;
+    }
+
+    bool reader::read_i32(int32_t& value) noexcept {
+        const byte_t* bytes = nullptr;
+        if (!take(sizeof(int32_t), bytes)) return false;
+        value = detail::read_scalar_le<int32_t>(bytes);
+        return true;
+    }
+
+    bool reader::read_int_values(uint32_t count, std::vector<int32_t>& values) {
+        if (count > remaining() / sizeof(int32_t)) {
+            fail(parse_error::invalid_array_length);
+            return false;
         }
-        const auto element_count = static_cast<size_t>(len);
-        if (element_count > (data.size() - 4) / sizeof(elem_type)) {
-            set_error(error, parse_error::invalid_array_length);
-            return {nullptr, 0};
-        }
-        auto* tag = new TagType(key);
-        tag->value = std::vector<elem_type>(element_count, 0);
-        if constexpr (sizeof(elem_type) == 1) {
-            if (element_count != 0) memcpy(tag->value.data(), data.data() + 4, element_count);
-        } else if constexpr (std::endian::native == std::endian::little) {
-            if (element_count != 0) memcpy(tag->value.data(), data.data() + 4, element_count * sizeof(elem_type));
+        values.resize(static_cast<size_t>(count));
+        const byte_t* bytes = nullptr;
+        if (!take(static_cast<size_t>(count) * sizeof(int32_t), bytes)) return false;
+        if constexpr (std::endian::native == std::endian::little) {
+            if (!values.empty()) std::memcpy(values.data(), bytes, values.size() * sizeof(int32_t));
         } else {
-            for (size_t i = 0; i < element_count; ++i) {
-                tag->value[i] = detail::read_scalar_le<elem_type>(data.data() + 4 + i * sizeof(elem_type));
+            for (size_t index = 0; index < values.size(); ++index) {
+                values[index] = detail::read_scalar_le<int32_t>(bytes + index * sizeof(int32_t));
             }
         }
-        const auto consumed = element_count * sizeof(elem_type) + 4;
-        return {tag, consumed};
+        return true;
     }
 
-    std::tuple<string_tag*, size_t> read_string_value(std::span<const byte_t> data, std::string_view key, parse_error& error) {
-        auto* tag = new string_tag(key);
-        std::string_view value;
-        const int r = read_string_view(data, value, error);
-        if (r == 0) {
-            delete tag;
-            return {nullptr, 0};
+    bool reader::skip_values(tag_type type, uint32_t count, size_t depth) {
+        if (depth > MAX_NBT_DEPTH) {
+            fail(parse_error::resource_exhausted);
+            return false;
         }
-        tag->value.assign(value);
-        return {tag, static_cast<size_t>(r)};
+        if (const size_t fixed = fixed_payload_size(type); fixed != 0) {
+            const size_t value_count = static_cast<size_t>(count);
+            if (value_count > std::numeric_limits<size_t>::max() / fixed) {
+                fail(parse_error::truncated_data);
+                return false;
+            }
+            return skip(value_count * fixed);
+        }
+        for (uint32_t index = 0; index < count; ++index) {
+            if (!skip_payload(type, depth + 1)) return false;
+        }
+        return true;
     }
 
-    std::tuple<list_tag*, size_t> read_list_tag_value(std::span<const byte_t> data, std::string_view key, parse_error& error) {
-        size_t read = 0;
-        auto* tag = new list_tag(key);
-        tag_type child_type;
-        {
-            int r = read_tag_type(data.subspan(read), child_type, error);
-            if (r == 0) {
-                delete tag;
-                return {nullptr, 0};
-            }
-            read += r;
+    bool reader::skip_payload(tag_type type, size_t depth) {
+        if (depth > MAX_NBT_DEPTH) {
+            fail(parse_error::resource_exhausted);
+            return false;
         }
-        if (data.size() - read < 4) {
-            set_error(error, parse_error::truncated_data);
-            delete tag;
-            return {nullptr, 0};
-        }
-        const int32_t list_size = detail::read_scalar_le<int32_t>(data.data() + read);
-        read += 4;
-        if (list_size < 0 || (list_size != 0 && child_type == End)) {
-            set_error(error, parse_error::invalid_list_length);
-            delete tag;
-            return {nullptr, 0};
-        }
-        const auto count = static_cast<size_t>(list_size);
-        if (count > data.size() - read) {
-            set_error(error, parse_error::invalid_list_length);
-            delete tag;
-            return {nullptr, 0};
-        }
-        tag->value.reserve(count);
-        for (int i = 0; i < list_size; i++) {
-            if (data.size() <= read) {
-                set_error(error, parse_error::invalid_list_length);
-                delete tag;
-                return {nullptr, 0};
-            }
-            auto [child, sz] = read_value_by_type(child_type, data.subspan(read), "", error);
-            if (child == nullptr || sz == 0 || sz > data.size() - read) {
-                if (error == parse_error::none) set_error(error, parse_error::invalid_list_length);
-                delete child;
-                delete tag;
-                return {nullptr, 0};
-            }
-            read += sz;
-            tag->value.push_back(child);
-        }
-        return {tag, read};
-    }
+        if (const size_t fixed = fixed_payload_size(type); fixed != 0) return skip(fixed);
 
-    std::tuple<compound_tag*, size_t> read_compound_value(std::span<const byte_t> data, std::string_view key, parse_error& error) {
-        auto* tag = new compound_tag(key);
-        size_t total = 0;
-        while (total < data.size()) {
-            auto [child, read] = read_nbt(data.subspan(total), error);
-            if (error != parse_error::none) {
-                delete child;
-                delete tag;
-                return {nullptr, 0};
-            }
-            if (read == 0) {
-                set_error(error, parse_error::truncated_data);
-                delete tag;
-                return {nullptr, 0};
-            }
-            if (read > data.size() - total) {
-                set_error(error, parse_error::invalid_consumed_length);
-                delete child;
-                delete tag;
-                return {nullptr, 0};
-            }
-            total += read;
-            if (child) {
-                tag->value.assign(child);
-            } else {
-                // A compound is complete only when its explicit End marker was consumed.
-                if (read == 1 && data[total - 1] == static_cast<byte_t>(End)) return {tag, total};
-                set_error(error, parse_error::missing_compound_end);
-                delete tag;
-                return {nullptr, 0};
-            }
-        }
-        // Running out of bytes without an End marker means truncated input.
-        set_error(error, parse_error::missing_compound_end);
-        delete tag;
-        return {nullptr, 0};
-    }
-
-    std::tuple<abstract_tag*, size_t> read_value_by_type(tag_type type, std::span<const byte_t> data, std::string_view key,
-                                                         parse_error& error) {
+        int32_t signed_count = 0;
         switch (type) {
-            case Compound:
-                return read_compound_value(data, key, error);
-            case Int:
-                return read_scalar_value<int_tag>(data, key, error);
-            case Short:
-                return read_scalar_value<short_tag>(data, key, error);
-            case Long:
-                return read_scalar_value<long_tag>(data, key, error);
-            case Float:
-                return read_scalar_value<float_tag>(data, key, error);
-            case Double:
-                return read_scalar_value<double_tag>(data, key, error);
-            case Byte:
-                return read_scalar_value<byte_tag>(data, key, error);
-            case String:
-                return read_string_value(data, key, error);
             case ByteArray:
-                return read_array_value<byte_array_tag>(data, key, error);
+                if (!read_i32(signed_count) || signed_count < 0) {
+                    fail(parse_error::invalid_array_length);
+                    return false;
+                }
+                return skip(static_cast<size_t>(signed_count));
+            case String: {
+                std::string_view value;
+                return read_string(value);
+            }
+            case List: {
+                tag_type child_type{};
+                if (!read_type(child_type) || !read_i32(signed_count) || signed_count < 0 ||
+                    (signed_count != 0 && child_type == End)) {
+                    fail(parse_error::invalid_list_length);
+                    return false;
+                }
+                return skip_values(child_type, static_cast<uint32_t>(signed_count), depth);
+            }
+            case Compound:
+                while (true) {
+                    if (remaining() == 0) {
+                        fail(parse_error::missing_compound_end);
+                        return false;
+                    }
+                    tag_type child_type{};
+                    if (!read_type(child_type)) return false;
+                    if (child_type == End) return true;
+                    std::string_view key;
+                    if (!read_string(key) || !skip_payload(child_type, depth + 1)) return false;
+                }
             case IntArray:
-                return read_array_value<int_array_tag>(data, key, error);
+                if (!read_i32(signed_count) || signed_count < 0) {
+                    fail(parse_error::invalid_array_length);
+                    return false;
+                }
+                return skip(static_cast<size_t>(signed_count) * sizeof(int32_t));
             case LongArray:
-                return read_array_value<long_array_tag>(data, key, error);
-            case List:
-                return read_list_tag_value(data, key, error);
+                if (!read_i32(signed_count) || signed_count < 0) {
+                    fail(parse_error::invalid_array_length);
+                    return false;
+                }
+                return skip(static_cast<size_t>(signed_count) * sizeof(int64_t));
             default:
-                set_error(error, parse_error::invalid_tag_type);
-                return {nullptr, 0};
+                fail(parse_error::invalid_tag_type);
+                return false;
         }
     }
 
-    std::tuple<abstract_tag*, size_t> read_nbt(std::span<const byte_t> data, parse_error& error) {
-        if (data.empty()) {
-            set_error(error, parse_error::truncated_data);
-            return {nullptr, 0};
+    std::unique_ptr<abstract_tag> reader::read_tag(tag_type type, std::string_view key, size_t depth) {
+        if (depth > MAX_NBT_DEPTH) {
+            fail(parse_error::resource_exhausted);
+            return {};
         }
-        int read = 0;
-        tag_type type;
-        {
-            int r = read_tag_type(data, type, error);
-            if (r == 0) return {nullptr, 0};
-            if (static_cast<unsigned char>(data[0]) > static_cast<unsigned char>(LongArray)) {
-                set_error(error, parse_error::invalid_tag_type);
-                return {nullptr, 0};
+        const byte_t* bytes = nullptr;
+        int32_t signed_count = 0;
+        switch (type) {
+            case Byte: {
+                if (!take(1, bytes)) return {};
+                return std::make_unique<byte_tag>(key, static_cast<int8_t>(*bytes));
             }
-            read += r;
+            case Short:
+                if (!take(sizeof(int16_t), bytes)) return {};
+                return std::make_unique<short_tag>(key, detail::read_scalar_le<int16_t>(bytes));
+            case Int:
+                if (!read_i32(signed_count)) return {};
+                return std::make_unique<int_tag>(key, signed_count);
+            case Long:
+                if (!take(sizeof(int64_t), bytes)) return {};
+                return std::make_unique<long_tag>(key, detail::read_scalar_le<int64_t>(bytes));
+            case Float:
+                if (!take(sizeof(float), bytes)) return {};
+                return std::make_unique<float_tag>(key, detail::read_scalar_le<float>(bytes));
+            case Double:
+                if (!take(sizeof(double), bytes)) return {};
+                return std::make_unique<double_tag>(key, detail::read_scalar_le<double>(bytes));
+            case ByteArray: {
+                if (!read_i32(signed_count) || signed_count < 0 || static_cast<size_t>(signed_count) > remaining()) {
+                    fail(parse_error::invalid_array_length);
+                    return {};
+                }
+                std::vector<int8_t> values(static_cast<size_t>(signed_count));
+                if (!take(values.size(), bytes)) return {};
+                if (!values.empty()) std::memcpy(values.data(), bytes, values.size());
+                return std::make_unique<byte_array_tag>(key, std::move(values));
+            }
+            case String: {
+                std::string_view value;
+                if (!read_string(value)) return {};
+                return std::make_unique<string_tag>(key, std::string(value));
+            }
+            case List: {
+                tag_type child_type{};
+                if (!read_type(child_type) || !read_i32(signed_count)) return {};
+                if (signed_count < 0 || (signed_count != 0 && child_type == End)) {
+                    fail(parse_error::invalid_list_length);
+                    return {};
+                }
+                if (static_cast<size_t>(signed_count) > remaining()) {
+                    fail(parse_error::invalid_list_length);
+                    return {};
+                }
+                auto tag = std::make_unique<list_tag>(key);
+                tag->value.reserve(static_cast<size_t>(signed_count));
+                for (int32_t index = 0; index < signed_count; ++index) {
+                    auto child = read_tag(child_type, {}, depth + 1);
+                    if (!child) {
+                        fail(parse_error::invalid_list_length);
+                        return {};
+                    }
+                    auto* raw = child.get();
+                    tag->value.push_back(raw);
+                    child.release();
+                }
+                return tag;
+            }
+            case Compound: {
+                auto tag = std::make_unique<compound_tag>(key);
+                while (true) {
+                    if (remaining() == 0) {
+                        fail(parse_error::missing_compound_end);
+                        return {};
+                    }
+                    tag_type child_type{};
+                    if (!read_type(child_type)) return {};
+                    if (child_type == End) return tag;
+                    std::string_view child_key;
+                    if (!read_string(child_key)) return {};
+                    auto child = read_tag(child_type, child_key, depth + 1);
+                    if (!child) return {};
+                    auto* raw = child.get();
+                    tag->value.assign(raw);
+                    child.release();
+                }
+            }
+            case IntArray: {
+                if (!read_i32(signed_count) || signed_count < 0) {
+                    fail(parse_error::invalid_array_length);
+                    return {};
+                }
+                std::vector<int32_t> values;
+                if (!read_int_values(static_cast<uint32_t>(signed_count), values)) return {};
+                return std::make_unique<int_array_tag>(key, std::move(values));
+            }
+            case LongArray: {
+                if (!read_i32(signed_count) || signed_count < 0) {
+                    fail(parse_error::invalid_array_length);
+                    return {};
+                }
+                const size_t count = static_cast<size_t>(signed_count);
+                if (count > remaining() / sizeof(int64_t)) {
+                    fail(parse_error::invalid_array_length);
+                    return {};
+                }
+                std::vector<int64_t> values(count);
+                for (size_t index = 0; index < count; ++index) {
+                    if (!take(sizeof(int64_t), bytes)) return {};
+                    values[index] = detail::read_scalar_le<int64_t>(bytes);
+                }
+                return std::make_unique<long_array_tag>(key, std::move(values));
+            }
+            default:
+                fail(parse_error::invalid_tag_type);
+                return {};
         }
-        if (type == End) {
-            return {nullptr, 1};
-        }
-        std::string_view key;
-        {
-            int r = read_string_view(data.subspan(read), key, error);
-            if (r == 0) return {nullptr, 0};
-            read += r;
-        }
-        auto [tag, len] = read_value_by_type(type, data.subspan(read), key, error);
-        if (tag == nullptr) {
-            if (error == parse_error::none) set_error(error, parse_error::invalid_tag_type);
-            return {nullptr, 0};
-        }
-        if (len > data.size() - static_cast<size_t>(read)) {
-            set_error(error, parse_error::invalid_consumed_length);
-            delete tag;
-            return {nullptr, 0};
-        }
-        return {tag, read + len};
     }
 
     parse_result parse_one(std::span<const byte_t> data) {
@@ -298,31 +331,33 @@ namespace bl::nbt {
             return result;
         }
 
-        parse_error error = parse_error::none;
         try {
-            auto [parsed, consumed] = read_nbt(data, error);
-            if (error != parse_error::none) {
-                delete parsed;
-                result.error_code = error;
+            reader input(data);
+            tag_type type{};
+            if (!input.read_type(type)) {
+                result.error_code = input.error();
                 return result;
             }
-            if (consumed == 0 || consumed > data.size()) {
-                delete parsed;
-                result.error_code = parse_error::invalid_consumed_length;
-                return result;
-            }
-            if (parsed == nullptr || parsed->type() != tag_type::Compound) {
-                delete parsed;
+            if (type == End) {
                 result.error_code = parse_error::invalid_root_type;
                 return result;
             }
-            result.root = parsed->as<compound_tag*>();
-            if (result.root == nullptr) {
-                delete parsed;
+            std::string_view key;
+            if (!input.read_string(key)) {
+                result.error_code = input.error();
+                return result;
+            }
+            auto parsed = input.read_tag(type, key);
+            if (!parsed) {
+                result.error_code = input.error();
+                return result;
+            }
+            if (type != Compound) {
                 result.error_code = parse_error::invalid_root_type;
                 return result;
             }
-            result.consumed_length = consumed;
+            result.root = parsed.release()->as<compound_tag*>();
+            result.consumed_length = input.position();
             return result;
         } catch (const std::bad_alloc&) {
             result.error_code = parse_error::resource_exhausted;

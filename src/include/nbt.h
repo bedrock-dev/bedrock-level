@@ -589,6 +589,35 @@ namespace bl::nbt {
         [[nodiscard]] explicit operator bool() const noexcept { return error_code == parse_error::none; }
     };
 
+    /// Bounded NBT payload reader shared by object parsing and format-specific
+    /// compact readers. The tag type and key are read separately because list
+    /// elements omit names.
+    class reader {
+       public:
+        explicit reader(std::span<const byte_t> data) noexcept;
+
+        [[nodiscard]] bool read_type(tag_type& type) noexcept;
+        [[nodiscard]] bool read_string(std::string_view& value) noexcept;
+        [[nodiscard]] bool read_i32(int32_t& value) noexcept;
+        [[nodiscard]] bool read_int_values(uint32_t count, std::vector<int32_t>& values);
+        [[nodiscard]] bool skip_payload(tag_type type, size_t depth = 0);
+        [[nodiscard]] bool skip_values(tag_type type, uint32_t count, size_t depth = 0);
+        [[nodiscard]] std::unique_ptr<abstract_tag> read_tag(tag_type type, std::string_view key, size_t depth = 0);
+
+        [[nodiscard]] size_t position() const noexcept { return position_; }
+        [[nodiscard]] size_t remaining() const noexcept { return data_.size() - position_; }
+        [[nodiscard]] parse_error error() const noexcept { return error_; }
+
+       private:
+        [[nodiscard]] bool take(size_t length, const byte_t*& value) noexcept;
+        [[nodiscard]] bool skip(size_t length) noexcept;
+        void fail(parse_error error) noexcept;
+
+        std::span<const byte_t> data_;
+        size_t position_{0};
+        parse_error error_{parse_error::none};
+    };
+
     /// Parse one compound value from a bounded byte range.
     ///
     /// The caller owns `root` when parsing succeeds.

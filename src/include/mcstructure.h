@@ -63,6 +63,7 @@ namespace bl {
 
        private:
         friend mcstructure parse_mcstructure(const byte_t* data, size_t len);
+        friend mcstructure parse_mcstructure(std::span<const byte_t> data);
         friend mcstructure parse_mcstructure(const bl::nbt::compound_tag& root);
         friend class mcstructure_builder;
 
@@ -78,6 +79,8 @@ namespace bl {
 
     // Parse a .mcstructure file from raw bytes.
     mcstructure parse_mcstructure(const byte_t* data, size_t len);
+    // Parse directly from a bounded byte range without constructing an NBT tree.
+    mcstructure parse_mcstructure(std::span<const byte_t> data);
     // Build a structure from an already parsed .mcstructure root. Tags are copied.
     mcstructure parse_mcstructure(const bl::nbt::compound_tag& root);
 

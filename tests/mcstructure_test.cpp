@@ -171,6 +171,33 @@ TEST(McStructure, ParseTestFile) {
     }
 }
 
+TEST(McStructure, SpanParserMatchesNbtTreeParser) {
+    const auto raw = load_mcstructure();
+    ASSERT_FALSE(raw.empty());
+    const auto data = std::span<const byte_t>(raw.data(), raw.size());
+
+    const auto direct = bl::parse_mcstructure(data);
+    auto parsed = bl::nbt::parse_one(data);
+    ASSERT_TRUE(parsed);
+    const std::unique_ptr<bl::nbt::compound_tag> root(parsed.root);
+    const auto from_tree = bl::parse_mcstructure(*root);
+
+    EXPECT_EQ(direct.version(), from_tree.version());
+    EXPECT_EQ(direct.size(), from_tree.size());
+    EXPECT_EQ(direct.origin(), from_tree.origin());
+    EXPECT_EQ(direct.palette_size(), from_tree.palette_size());
+    EXPECT_EQ(direct.entity_count(), from_tree.entity_count());
+    EXPECT_EQ(direct.block_entity_count(), from_tree.block_entity_count());
+    ASSERT_EQ(direct.layer_size(0), from_tree.layer_size(0));
+    ASSERT_EQ(direct.layer_size(1), from_tree.layer_size(1));
+    EXPECT_EQ(direct.layer(0), from_tree.layer(0));
+    EXPECT_EQ(direct.layer(1), from_tree.layer(1));
+
+    for (size_t index = 0; index < direct.palette_size(); ++index) {
+        EXPECT_EQ(direct.palette_entry_at(index)->name, from_tree.palette_entry_at(index)->name);
+    }
+}
+
 TEST(McStructure, HandlesInvalidData) {
     const byte_t garbage[] = {0x01, 0x02, 0x03};
     auto s = bl::parse_mcstructure(garbage, sizeof(garbage));
