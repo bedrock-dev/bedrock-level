@@ -609,6 +609,14 @@ namespace bl::nbt {
         [[nodiscard]] parse_error error() const noexcept { return error_; }
 
        private:
+        template <typename TagType>
+        [[nodiscard]] std::unique_ptr<abstract_tag> read_scalar_tag(std::string_view key);
+        template <typename TagType>
+        [[nodiscard]] std::unique_ptr<abstract_tag> read_array_tag(std::string_view key);
+        template <typename T>
+        [[nodiscard]] bool read_values(uint32_t count, std::vector<T>& values);
+        template <typename T>
+        [[nodiscard]] bool skip_array(int32_t count);
         [[nodiscard]] bool take(size_t length, const byte_t*& value) noexcept;
         [[nodiscard]] bool skip(size_t length) noexcept;
         void fail(parse_error error) noexcept;

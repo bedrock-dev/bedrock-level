@@ -59,6 +59,32 @@ namespace bl {
             std::vector<size_t> block_entity_flat_indices;
         };
 
+        template <typename Visitor>
+        [[nodiscard]] bool visit_compound_fields(bl::nbt::reader& reader, Visitor&& visitor) {
+            while (true) {
+                bl::nbt::tag_type type{};
+                if (!reader.read_type(type)) return false;
+                if (type == bl::nbt::End) return true;
+                std::string_view key;
+                if (!reader.read_string(key) || !visitor(type, key)) return false;
+            }
+        }
+
+        [[nodiscard]] bool read_compound_list(bl::nbt::reader& reader, std::vector<std::unique_ptr<bl::nbt::compound_tag>>& output) {
+            bl::nbt::tag_type child_type{};
+            int32_t count = 0;
+            if (!reader.read_type(child_type) || !reader.read_i32(count) || count < 0) return false;
+            if (child_type != bl::nbt::Compound) return reader.skip_values(child_type, static_cast<uint32_t>(count), 1);
+
+            output.reserve(static_cast<size_t>(count));
+            for (int32_t index = 0; index < count; ++index) {
+                auto tag = reader.read_tag(bl::nbt::Compound, {}, 1);
+                if (!tag || tag->type() != bl::nbt::Compound) return false;
+                output.emplace_back(static_cast<bl::nbt::compound_tag*>(tag.release()));
+            }
+            return true;
+        }
+
         [[nodiscard]] bool read_int_triplet(bl::nbt::reader& reader, bl::nbt::tag_type type, block_pos& result) {
             if (type != bl::nbt::List) return false;
             bl::nbt::tag_type child_type{};
@@ -103,39 +129,14 @@ namespace bl {
         }
 
         [[nodiscard]] bool parse_entities(bl::nbt::reader& reader, parsed_mcstructure_data& parsed) {
-            bl::nbt::tag_type child_type{};
-            int32_t count = 0;
-            if (!reader.read_type(child_type) || !reader.read_i32(count) || count < 0) return false;
-            if (child_type != bl::nbt::Compound) return reader.skip_values(child_type, static_cast<uint32_t>(count), 1);
-
-            parsed.entities.reserve(static_cast<size_t>(count));
-            for (int32_t index = 0; index < count; ++index) {
-                auto tag = reader.read_tag(bl::nbt::Compound, {}, 1);
-                auto* entity = tag ? tag->as<bl::nbt::compound_tag*>() : nullptr;
-                if (!entity) return false;
-                parsed.entities.emplace_back(static_cast<bl::nbt::compound_tag*>(tag.release()));
-            }
-            return true;
+            return read_compound_list(reader, parsed.entities);
         }
 
         [[nodiscard]] bool parse_block_palette(bl::nbt::reader& reader, parsed_mcstructure_data& parsed) {
-            bl::nbt::tag_type child_type{};
-            int32_t count = 0;
-            if (!reader.read_type(child_type) || !reader.read_i32(count) || count < 0) return false;
-            if (child_type != bl::nbt::Compound) return reader.skip_values(child_type, static_cast<uint32_t>(count), 1);
-
-            parsed.palette.reserve(static_cast<size_t>(count));
-            for (int32_t index = 0; index < count; ++index) {
-                auto tag = reader.read_tag(bl::nbt::Compound, {}, 1);
-                auto* block = tag ? tag->as<bl::nbt::compound_tag*>() : nullptr;
-                if (!block) return false;
-                parsed.palette.emplace_back(static_cast<bl::nbt::compound_tag*>(tag.release()));
-            }
-            return true;
+            return read_compound_list(reader, parsed.palette);
         }
 
-        [[nodiscard]] bool parse_block_entity_entry(bl::nbt::reader& reader, std::string_view key,
-                                                    parsed_mcstructure_data& parsed) {
+        [[nodiscard]] bool parse_block_entity_entry(bl::nbt::reader& reader, std::string_view key, parsed_mcstructure_data& parsed) {
             size_t flat = 0;
             try {
                 flat = static_cast<size_t>(std::stoull(std::string(key)));
@@ -144,91 +145,53 @@ namespace bl {
             }
 
             bool found = false;
-            while (true) {
-                bl::nbt::tag_type type{};
-                if (!reader.read_type(type)) return false;
-                if (type == bl::nbt::End) {
-                    if (found) parsed.block_entity_flat_indices.push_back(flat);
-                    return true;
-                }
-                std::string_view child_key;
-                if (!reader.read_string(child_key)) return false;
-                if (child_key == "block_entity_data" && type == bl::nbt::Compound) {
-                    auto tag = reader.read_tag(type, child_key, 2);
-                    auto* block_entity = tag ? tag->as<bl::nbt::compound_tag*>() : nullptr;
-                    if (!block_entity) return false;
-                    parsed.block_entities.emplace_back(static_cast<bl::nbt::compound_tag*>(tag.release()));
-                    found = true;
-                } else if (!reader.skip_payload(type, 2)) {
-                    return false;
-                }
-            }
+            const bool parsed_entry = visit_compound_fields(reader, [&](bl::nbt::tag_type type, std::string_view child_key) {
+                if (child_key != "block_entity_data" || type != bl::nbt::Compound) return reader.skip_payload(type, 2);
+                auto tag = reader.read_tag(type, child_key, 2);
+                if (!tag || tag->type() != bl::nbt::Compound) return false;
+                parsed.block_entities.emplace_back(static_cast<bl::nbt::compound_tag*>(tag.release()));
+                found = true;
+                return true;
+            });
+            if (!parsed_entry) return false;
+            if (found) parsed.block_entity_flat_indices.push_back(flat);
+            return true;
         }
 
         [[nodiscard]] bool parse_block_position_data(bl::nbt::reader& reader, parsed_mcstructure_data& parsed) {
-            while (true) {
-                bl::nbt::tag_type type{};
-                if (!reader.read_type(type)) return false;
-                if (type == bl::nbt::End) return true;
-                std::string_view key;
-                if (!reader.read_string(key)) return false;
-                if (type == bl::nbt::Compound) {
-                    if (!parse_block_entity_entry(reader, key, parsed)) return false;
-                } else if (!reader.skip_payload(type, 1)) {
-                    return false;
-                }
-            }
+            return visit_compound_fields(reader, [&](bl::nbt::tag_type type, std::string_view key) {
+                return type == bl::nbt::Compound ? parse_block_entity_entry(reader, key, parsed) : reader.skip_payload(type, 1);
+            });
         }
 
         [[nodiscard]] bool parse_palette_default(bl::nbt::reader& reader, parsed_mcstructure_data& parsed) {
-            while (true) {
-                bl::nbt::tag_type type{};
-                if (!reader.read_type(type)) return false;
-                if (type == bl::nbt::End) return true;
-                std::string_view key;
-                if (!reader.read_string(key)) return false;
+            return visit_compound_fields(reader, [&](bl::nbt::tag_type type, std::string_view key) {
                 if (key == "block_palette" && type == bl::nbt::List) {
-                    if (!parse_block_palette(reader, parsed)) return false;
-                } else if (key == "block_position_data" && type == bl::nbt::Compound) {
-                    if (!parse_block_position_data(reader, parsed)) return false;
-                } else if (!reader.skip_payload(type, 1)) {
-                    return false;
+                    return parse_block_palette(reader, parsed);
                 }
-            }
+                if (key == "block_position_data" && type == bl::nbt::Compound) {
+                    return parse_block_position_data(reader, parsed);
+                }
+                return reader.skip_payload(type, 1);
+            });
         }
 
         [[nodiscard]] bool parse_palette(bl::nbt::reader& reader, parsed_mcstructure_data& parsed) {
-            while (true) {
-                bl::nbt::tag_type type{};
-                if (!reader.read_type(type)) return false;
-                if (type == bl::nbt::End) return true;
-                std::string_view key;
-                if (!reader.read_string(key)) return false;
-                if (key == "default" && type == bl::nbt::Compound) {
-                    if (!parse_palette_default(reader, parsed)) return false;
-                } else if (!reader.skip_payload(type, 1)) {
-                    return false;
-                }
-            }
+            return visit_compound_fields(reader, [&](bl::nbt::tag_type type, std::string_view key) {
+                if (key == "default" && type == bl::nbt::Compound) return parse_palette_default(reader, parsed);
+                return reader.skip_payload(type, 1);
+            });
         }
 
         [[nodiscard]] bool parse_structure(bl::nbt::reader& reader, parsed_mcstructure_data& parsed) {
-            while (true) {
-                bl::nbt::tag_type type{};
-                if (!reader.read_type(type)) return false;
-                if (type == bl::nbt::End) return true;
-                std::string_view key;
-                if (!reader.read_string(key)) return false;
+            return visit_compound_fields(reader, [&](bl::nbt::tag_type type, std::string_view key) {
                 if (key == "block_indices" && type == bl::nbt::List) {
-                    if (!parse_block_indices(reader, parsed)) return false;
-                } else if (key == "entities" && type == bl::nbt::List) {
-                    if (!parse_entities(reader, parsed)) return false;
-                } else if (key == "palette" && type == bl::nbt::Compound) {
-                    if (!parse_palette(reader, parsed)) return false;
-                } else if (!reader.skip_payload(type, 1)) {
-                    return false;
+                    return parse_block_indices(reader, parsed);
                 }
-            }
+                if (key == "entities" && type == bl::nbt::List) return parse_entities(reader, parsed);
+                if (key == "palette" && type == bl::nbt::Compound) return parse_palette(reader, parsed);
+                return reader.skip_payload(type, 1);
+            });
         }
 
         [[nodiscard]] bool parse_root(bl::nbt::reader& reader, parsed_mcstructure_data& parsed) {
@@ -236,24 +199,17 @@ namespace bl {
             std::string_view root_name;
             if (!reader.read_type(root_type) || root_type != bl::nbt::Compound || !reader.read_string(root_name)) return false;
 
-            while (true) {
-                bl::nbt::tag_type type{};
-                if (!reader.read_type(type)) return false;
-                if (type == bl::nbt::End) return true;
-                std::string_view key;
-                if (!reader.read_string(key)) return false;
+            return visit_compound_fields(reader, [&](bl::nbt::tag_type type, std::string_view key) {
                 if (key == "format_version" && type == bl::nbt::Int) {
-                    if (!reader.read_i32(parsed.version)) return false;
-                } else if (key == "size" && type == bl::nbt::List) {
-                    if (!read_int_triplet(reader, type, parsed.size)) return false;
-                } else if (key == "structure_world_origin" && type == bl::nbt::List) {
-                    if (!read_int_triplet(reader, type, parsed.origin)) return false;
-                } else if (key == "structure" && type == bl::nbt::Compound) {
-                    if (!parse_structure(reader, parsed)) return false;
-                } else if (!reader.skip_payload(type)) {
-                    return false;
+                    return reader.read_i32(parsed.version);
                 }
-            }
+                if (key == "size" && type == bl::nbt::List) return read_int_triplet(reader, type, parsed.size);
+                if (key == "structure_world_origin" && type == bl::nbt::List) {
+                    return read_int_triplet(reader, type, parsed.origin);
+                }
+                if (key == "structure" && type == bl::nbt::Compound) return parse_structure(reader, parsed);
+                return reader.skip_payload(type);
+            });
         }
 
         [[nodiscard]] bool checked_volume(const block_pos& size, size_t& volume) noexcept {
@@ -571,8 +527,16 @@ namespace bl {
         return result;
     }
 
-    mcstructure parse_mcstructure(const byte_t* data, size_t len) {
-        return parse_mcstructure(std::span<const byte_t>(data, len));
+    mcstructure parse_mcstructure(const byte_t* data, size_t len) { return parse_mcstructure(std::span<const byte_t>(data, len)); }
+
+    bool mcstructure::finalize() {
+        if (version_ != 1 && version_ != 2) return false;
+        size_t volume = 0;
+        if (!checked_volume({size_x_, size_y_, size_z_}, volume)) return false;
+        for (auto& layer : layers_) {
+            if (layer.empty()) layer.assign(volume, -1);
+        }
+        return true;
     }
 
     mcstructure parse_mcstructure(std::span<const byte_t> data) {
@@ -589,17 +553,6 @@ namespace bl {
                 LOG_F(ERROR, "Cannot parse mcstructure NBT: %s", bl::nbt::parse_error_to_string(error));
                 return {};
             }
-            if (parsed.version != 1 && parsed.version != 2) {
-                LOG_F(ERROR, "Unsupported mcstructure format_version: %d (supported versions are 1 and 2)", parsed.version);
-                return {};
-            }
-
-            size_t volume = 0;
-            if (!checked_volume(parsed.size, volume)) {
-                LOG_F(ERROR, "Cannot parse mcstructure NBT: invalid structure size");
-                return {};
-            }
-
             mcstructure result;
             result.version_ = parsed.version;
             result.size_x_ = parsed.size.x;
@@ -609,9 +562,11 @@ namespace bl {
             for (size_t layer = 0; layer < parsed.layers.size(); ++layer) {
                 if (parsed.has_layer[layer]) {
                     result.layers_[layer] = std::move(parsed.layers[layer]);
-                } else {
-                    result.layers_[layer].assign(volume, -1);
                 }
+            }
+            if (!result.finalize()) {
+                LOG_F(ERROR, "Cannot parse mcstructure NBT: invalid version or structure size");
+                return {};
             }
 
             result.palette_.reserve(parsed.palette.size());
@@ -651,12 +606,6 @@ namespace bl {
             return result;
         }
         result.version_ = format_version->value;
-        if (result.version_ != 1 && result.version_ != 2) {
-            LOG_F(ERROR, "Unsupported mcstructure format_version: %d (supported versions are 1 and 2)", result.version_);
-            result.version_ = 0;
-            return result;
-        }
-
         auto read_vec3 = [](bl::nbt::list_tag* list) {
             block_pos pos;
             if (!list || list->value.size() < 3) return pos;
@@ -680,11 +629,6 @@ namespace bl {
         result.size_z_ = size.z;
         result.origin_ = read_vec3(get_list("structure_world_origin"));
 
-        const auto volume = static_cast<size_t>(std::max(0, result.size_x_)) * static_cast<size_t>(std::max(0, result.size_y_)) *
-                            static_cast<size_t>(std::max(0, result.size_z_));
-        result.layers_[0].assign(volume, -1);
-        result.layers_[1].assign(volume, -1);
-
         // Version 1 uses ListTag<IntTag>; version 2 uses ListTag<IntArrayTag>.
         if (auto* bi = get_list("structure.block_indices")) {
             for (int layer = 0; layer < 2 && layer < static_cast<int>(bi->value.size()); layer++) {
@@ -702,6 +646,11 @@ namespace bl {
                     }
                 }
             }
+        }
+
+        if (!result.finalize()) {
+            LOG_F(ERROR, "Cannot parse mcstructure: invalid version or structure size");
+            return {};
         }
 
         if (auto* e_list = get_list("structure.entities")) {

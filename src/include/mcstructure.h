@@ -67,6 +67,8 @@ namespace bl {
         friend mcstructure parse_mcstructure(const bl::nbt::compound_tag& root);
         friend class mcstructure_builder;
 
+        [[nodiscard]] bool finalize();
+
         int size_x_{0}, size_y_{0}, size_z_{0};
         int32_t version_{0};
         std::vector<palette_entry> palette_;  // Default palette; owns tags.

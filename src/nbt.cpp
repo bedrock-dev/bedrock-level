@@ -111,22 +111,41 @@ namespace bl::nbt {
         return true;
     }
 
-    bool reader::read_int_values(uint32_t count, std::vector<int32_t>& values) {
-        if (count > remaining() / sizeof(int32_t)) {
+    template <typename T>
+    bool reader::read_values(uint32_t count, std::vector<T>& values) {
+        static_assert(std::is_arithmetic_v<T>);
+        if (static_cast<size_t>(count) > remaining() / sizeof(T)) {
             fail(parse_error::invalid_array_length);
             return false;
         }
         values.resize(static_cast<size_t>(count));
         const byte_t* bytes = nullptr;
-        if (!take(static_cast<size_t>(count) * sizeof(int32_t), bytes)) return false;
+        if (!take(static_cast<size_t>(count) * sizeof(T), bytes)) return false;
         if constexpr (std::endian::native == std::endian::little) {
-            if (!values.empty()) std::memcpy(values.data(), bytes, values.size() * sizeof(int32_t));
+            if (!values.empty()) std::memcpy(values.data(), bytes, values.size() * sizeof(T));
         } else {
             for (size_t index = 0; index < values.size(); ++index) {
-                values[index] = detail::read_scalar_le<int32_t>(bytes + index * sizeof(int32_t));
+                values[index] = detail::read_scalar_le<T>(bytes + index * sizeof(T));
             }
         }
         return true;
+    }
+
+    bool reader::read_int_values(uint32_t count, std::vector<int32_t>& values) { return read_values(count, values); }
+
+    template <typename T>
+    bool reader::skip_array(int32_t count) {
+        static_assert(std::is_arithmetic_v<T>);
+        if (count < 0) {
+            fail(parse_error::invalid_array_length);
+            return false;
+        }
+        const auto value_count = static_cast<size_t>(count);
+        if (value_count > remaining() / sizeof(T)) {
+            fail(parse_error::invalid_array_length);
+            return false;
+        }
+        return skip(value_count * sizeof(T));
     }
 
     bool reader::skip_values(tag_type type, uint32_t count, size_t depth) {
@@ -189,21 +208,36 @@ namespace bl::nbt {
                     if (!read_string(key) || !skip_payload(child_type, depth + 1)) return false;
                 }
             case IntArray:
-                if (!read_i32(signed_count) || signed_count < 0) {
-                    fail(parse_error::invalid_array_length);
-                    return false;
-                }
-                return skip(static_cast<size_t>(signed_count) * sizeof(int32_t));
+                if (!read_i32(signed_count)) return false;
+                return skip_array<int32_t>(signed_count);
             case LongArray:
-                if (!read_i32(signed_count) || signed_count < 0) {
-                    fail(parse_error::invalid_array_length);
-                    return false;
-                }
-                return skip(static_cast<size_t>(signed_count) * sizeof(int64_t));
+                if (!read_i32(signed_count)) return false;
+                return skip_array<int64_t>(signed_count);
             default:
                 fail(parse_error::invalid_tag_type);
                 return false;
         }
+    }
+
+    template <typename TagType>
+    std::unique_ptr<abstract_tag> reader::read_scalar_tag(std::string_view key) {
+        using value_type = decltype(TagType::value);
+        const byte_t* bytes = nullptr;
+        if (!take(sizeof(value_type), bytes)) return {};
+        return std::make_unique<TagType>(key, detail::read_scalar_le<value_type>(bytes));
+    }
+
+    template <typename TagType>
+    std::unique_ptr<abstract_tag> reader::read_array_tag(std::string_view key) {
+        using value_type = typename decltype(TagType::value)::value_type;
+        int32_t signed_count = 0;
+        if (!read_i32(signed_count) || signed_count < 0) {
+            fail(parse_error::invalid_array_length);
+            return {};
+        }
+        std::vector<value_type> values;
+        if (!read_values(static_cast<uint32_t>(signed_count), values)) return {};
+        return std::make_unique<TagType>(key, std::move(values));
     }
 
     std::unique_ptr<abstract_tag> reader::read_tag(tag_type type, std::string_view key, size_t depth) {
@@ -211,37 +245,23 @@ namespace bl::nbt {
             fail(parse_error::resource_exhausted);
             return {};
         }
-        const byte_t* bytes = nullptr;
+
         int32_t signed_count = 0;
         switch (type) {
-            case Byte: {
-                if (!take(1, bytes)) return {};
-                return std::make_unique<byte_tag>(key, static_cast<int8_t>(*bytes));
-            }
+            case Byte:
+                return read_scalar_tag<byte_tag>(key);
             case Short:
-                if (!take(sizeof(int16_t), bytes)) return {};
-                return std::make_unique<short_tag>(key, detail::read_scalar_le<int16_t>(bytes));
+                return read_scalar_tag<short_tag>(key);
             case Int:
-                if (!read_i32(signed_count)) return {};
-                return std::make_unique<int_tag>(key, signed_count);
+                return read_scalar_tag<int_tag>(key);
             case Long:
-                if (!take(sizeof(int64_t), bytes)) return {};
-                return std::make_unique<long_tag>(key, detail::read_scalar_le<int64_t>(bytes));
+                return read_scalar_tag<long_tag>(key);
             case Float:
-                if (!take(sizeof(float), bytes)) return {};
-                return std::make_unique<float_tag>(key, detail::read_scalar_le<float>(bytes));
+                return read_scalar_tag<float_tag>(key);
             case Double:
-                if (!take(sizeof(double), bytes)) return {};
-                return std::make_unique<double_tag>(key, detail::read_scalar_le<double>(bytes));
+                return read_scalar_tag<double_tag>(key);
             case ByteArray: {
-                if (!read_i32(signed_count) || signed_count < 0 || static_cast<size_t>(signed_count) > remaining()) {
-                    fail(parse_error::invalid_array_length);
-                    return {};
-                }
-                std::vector<int8_t> values(static_cast<size_t>(signed_count));
-                if (!take(values.size(), bytes)) return {};
-                if (!values.empty()) std::memcpy(values.data(), bytes, values.size());
-                return std::make_unique<byte_array_tag>(key, std::move(values));
+                return read_array_tag<byte_array_tag>(key);
             }
             case String: {
                 std::string_view value;
@@ -293,30 +313,10 @@ namespace bl::nbt {
                 }
             }
             case IntArray: {
-                if (!read_i32(signed_count) || signed_count < 0) {
-                    fail(parse_error::invalid_array_length);
-                    return {};
-                }
-                std::vector<int32_t> values;
-                if (!read_int_values(static_cast<uint32_t>(signed_count), values)) return {};
-                return std::make_unique<int_array_tag>(key, std::move(values));
+                return read_array_tag<int_array_tag>(key);
             }
             case LongArray: {
-                if (!read_i32(signed_count) || signed_count < 0) {
-                    fail(parse_error::invalid_array_length);
-                    return {};
-                }
-                const size_t count = static_cast<size_t>(signed_count);
-                if (count > remaining() / sizeof(int64_t)) {
-                    fail(parse_error::invalid_array_length);
-                    return {};
-                }
-                std::vector<int64_t> values(count);
-                for (size_t index = 0; index < count; ++index) {
-                    if (!take(sizeof(int64_t), bytes)) return {};
-                    values[index] = detail::read_scalar_le<int64_t>(bytes);
-                }
-                return std::make_unique<long_array_tag>(key, std::move(values));
+                return read_array_tag<long_array_tag>(key);
             }
             default:
                 fail(parse_error::invalid_tag_type);
