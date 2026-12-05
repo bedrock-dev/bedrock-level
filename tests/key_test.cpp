@@ -97,7 +97,7 @@ TEST(LevelChunkFormat, NeverReturnsCount) {
     }
 }
 
-// every parse(to_raw(k)) must reproduce k for all dim / type / y_index combinations
+// every parse(serialize(k)) must reproduce k for all dim / type / y_index combinations
 TEST(ChunkKey, RoundTripAll) {
     using namespace bl;
     for (int dim : {0, 1, 2}) {
@@ -105,7 +105,7 @@ TEST(ChunkKey, RoundTripAll) {
                           chunk_key::JigsawStructureBlueprint}) {
             chunk_key key{type, chunk_pos{10, -7, dim}, 0};
             if (type == chunk_key::JigsawStructureBlueprint) key.identifier_hash = 0x1889c1b5d69bd600ULL;
-            auto parsed = chunk_key::parse(key.to_raw());
+            auto parsed = chunk_key::parse(key.serialize());
             EXPECT_TRUE(parsed.cp == key.cp) << "dim=" << dim << " type=" << (int)type;
             EXPECT_EQ(parsed.type, key.type);
             EXPECT_EQ(parsed.y_index, key.y_index);
@@ -113,7 +113,7 @@ TEST(ChunkKey, RoundTripAll) {
         }
         // sub chunk terrain carries a y index
         chunk_key sub{chunk_key::SubChunkTerrain, chunk_pos{10, -7, dim}, 13};
-        auto parsed_sub = chunk_key::parse(sub.to_raw());
+        auto parsed_sub = chunk_key::parse(sub.serialize());
         EXPECT_TRUE(parsed_sub.cp == sub.cp);
         EXPECT_EQ(parsed_sub.type, sub.type);
         EXPECT_EQ(parsed_sub.y_index, 13);
@@ -134,7 +134,7 @@ TEST(ChunkKey, ParseInvalid) {
     EXPECT_FALSE(chunk_key::parse(std::string(12, '\0')).valid());  // wrong length
     // 10-byte key that is not sub-chunk terrain must be rejected
     chunk_key bad{chunk_key::Data3D, chunk_pos{1, 1, 0}, 0};
-    auto raw = bad.to_raw();
+    auto raw = bad.serialize();
     raw.push_back('\0');  // make it 10 bytes with a trailing y index
     EXPECT_FALSE(chunk_key::parse(raw).valid());
 }
@@ -165,10 +165,10 @@ TEST(ActorDigestKey, RoundTrip) {
     for (int dim : {0, 1, 2}) {
         actor_digest_key k;
         k.cp = chunk_pos{5, -3, dim};
-        auto parsed = actor_digest_key::parse(k.to_raw());
+        auto parsed = actor_digest_key::parse(k.serialize());
         EXPECT_TRUE(parsed.valid());
         EXPECT_TRUE(parsed.cp == k.cp) << "dim=" << dim;
-        EXPECT_EQ(parsed.to_raw(), k.to_raw());
+        EXPECT_EQ(parsed.serialize(), k.serialize());
     }
 }
 
@@ -187,10 +187,10 @@ TEST(VillageKey, ThreeSegment) {
     EXPECT_TRUE(key.uuid == "241c7732-221a-4266-9fe9-cdd40d9bdeb0");
     EXPECT_TRUE(key.type == bl::village_key::INFO);
     EXPECT_EQ(key.dim, 0);
-    EXPECT_EQ(key.to_raw(), raw_id);
+    EXPECT_EQ(key.serialize(), raw_id);
 }
 
-// dimensioned village keys must survive parse -> to_raw -> parse
+// dimensioned village keys must survive parse -> serialize -> parse
 TEST(VillageKey, FourSegmentRoundTrip) {
     using namespace bl;
     // dim 1/2 keep their dimension segment on serialization
@@ -198,15 +198,15 @@ TEST(VillageKey, FourSegmentRoundTrip) {
         std::string raw = std::string("VILLAGE_") + dim_str + "_241c7732-221a-4266-9fe9-cdd40d9bdeb0_POI";
         auto k = village_key::parse(raw);
         EXPECT_TRUE(k.valid()) << dim_str;
-        EXPECT_EQ(k.to_raw(), raw) << dim_str;  // dimension must not be dropped
-        EXPECT_EQ(village_key::parse(k.to_raw()).dim, k.dim);
+        EXPECT_EQ(k.serialize(), raw) << dim_str;  // dimension must not be dropped
+        EXPECT_EQ(village_key::parse(k.serialize()).dim, k.dim);
     }
     // Overworld is canonicalized to dim 0 and serialized as the 3-segment form
     {
         auto k = village_key::parse("VILLAGE_Overworld_241c7732-221a-4266-9fe9-cdd40d9bdeb0_POI");
         EXPECT_TRUE(k.valid());
         EXPECT_EQ(k.dim, 0);
-        EXPECT_EQ(k.to_raw(), "VILLAGE_241c7732-221a-4266-9fe9-cdd40d9bdeb0_POI");
+        EXPECT_EQ(k.serialize(), "VILLAGE_241c7732-221a-4266-9fe9-cdd40d9bdeb0_POI");
     }
 }
 
@@ -269,11 +269,11 @@ TEST(HardcodedSpawnAreaList, RoundTrip) {
     list.add({HSAType::SwampHut, block_pos{1, 63, 2}, block_pos{4, 66, 5}});
     list.add({HSAType::PillagerOutpost, block_pos{-10, 70, -8}, block_pos{25, 90, 30}});
 
-    auto raw = list.to_raw();
+    auto raw = list.serialize();
     EXPECT_EQ(raw.size(), 4 + 4u * 25u);
 
     hardcoded_spawn_area_list parsed;
-    EXPECT_TRUE(parsed.from_raw(raw));
+    EXPECT_TRUE(parsed.deserialize(raw));
     EXPECT_EQ(parsed.size(), 4u);
     for (size_t i = 0; i < parsed.size(); i++) {
         const auto& a = list.areas()[i];
@@ -286,17 +286,17 @@ TEST(HardcodedSpawnAreaList, RoundTrip) {
         EXPECT_EQ(b.max_pos.y, a.max_pos.y);
         EXPECT_EQ(b.max_pos.z, a.max_pos.z);
     }
-    EXPECT_EQ(parsed.to_raw(), raw);
+    EXPECT_EQ(parsed.serialize(), raw);
 }
 
 TEST(HardcodedSpawnAreaList, ParseInvalid) {
     using namespace bl;
     hardcoded_spawn_area_list list;
-    EXPECT_FALSE(list.from_raw(""));                         // too short (no count field)
-    EXPECT_FALSE(list.from_raw(std::string(5, '\0')));       // count field present but payload truncated
-    EXPECT_FALSE(list.from_raw(std::string(4 + 24, '\0')));  // wrong area size for count=0
+    EXPECT_FALSE(list.deserialize(""));                         // too short (no count field)
+    EXPECT_FALSE(list.deserialize(std::string(5, '\0')));       // count field present but payload truncated
+    EXPECT_FALSE(list.deserialize(std::string(4 + 24, '\0')));  // wrong area size for count=0
     // count=0 is a valid empty list payload
-    EXPECT_TRUE(list.from_raw(std::string(4, '\0')));
+    EXPECT_TRUE(list.deserialize(std::string(4, '\0')));
     EXPECT_TRUE(list.empty());
 }
 
@@ -415,13 +415,13 @@ TEST(HardcodedSpawnAreaList, MoveToOffsets) {
     hardcoded_spawn_area_list list;
     list.add({HSAType::NetherFortress, block_pos{0, 4, 0}, block_pos{15, 127, 15}});
     list.add({HSAType::OceanMonument, block_pos{-5, 40, -3}, block_pos{20, 80, 12}});
-    rc.set_normal(chunk_key::HardCodedSpawnAreas, list.to_raw());
+    rc.set_normal(chunk_key::HardCodedSpawnAreas, list.serialize());
 
     // move chunk by (+2, +3) chunks -> +32/+48 blocks
     rc.move_to(chunk_pos{2, 3, 0}, &level);
 
     hardcoded_spawn_area_list parsed;
-    ASSERT_TRUE(parsed.from_raw(rc.get_normal_key(chunk_key::HardCodedSpawnAreas)));
+    ASSERT_TRUE(parsed.deserialize(rc.get_normal_key(chunk_key::HardCodedSpawnAreas)));
     ASSERT_EQ(parsed.size(), 2u);
     EXPECT_EQ(parsed.areas()[0].min_pos.x, 32);
     EXPECT_EQ(parsed.areas()[0].min_pos.z, 48);

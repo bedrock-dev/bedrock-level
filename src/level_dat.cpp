@@ -75,7 +75,7 @@ namespace bl {
             return false;
         }
         const std::vector<byte_t> data(raw.begin(), raw.end());
-        if (this->load_from_raw_data(data)) {
+        if (this->deserialize(data)) {
             return true;
         } else {
             LOG_F(ERROR, "Invalid level.dat file format: %s", path.c_str());
@@ -107,7 +107,7 @@ namespace bl {
         return true;
     }
 
-    bool level_dat::load_from_raw_data(const std::vector<byte_t>& data) {
+    bool level_dat::deserialize(const std::vector<byte_t>& data) {
         using namespace bl::nbt;
         if (data.size() <= 8) return false;
         this->header_ = std::string(data.data(), 8);
@@ -124,6 +124,6 @@ namespace bl {
         this->root_ = root;
         this->preload_data();
     }
-    std::string level_dat::to_raw() const { return this->header_ + this->root_->serialize(); }
+    std::string level_dat::serialize() const { return this->header_ + this->root_->serialize(); }
     level_dat::~level_dat() { delete this->root_; }
 }  // namespace bl

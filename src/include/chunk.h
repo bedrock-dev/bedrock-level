@@ -70,7 +70,7 @@ namespace bl {
         void compact();
 
         /// Compact and serialize the loaded chunk payloads.
-        [[nodiscard]] raw_chunk to_raw_chunk();
+        [[nodiscard]] raw_chunk serialize();
 
         biome get_biome(int cx, int y, int cz);
 
@@ -104,7 +104,7 @@ namespace bl {
         [[nodiscard]] const chunk_load_timings& load_timings() const { return this->load_timings_; }
 
        public:
-        bool load_from_raw_chunk(const bl::raw_chunk& rc, chunk_load_policy policy = chunk_load_policy::All);
+        bool deserialize(const bl::raw_chunk& rc, chunk_load_policy policy = chunk_load_policy::All);
 
         ~chunk();
 

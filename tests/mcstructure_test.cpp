@@ -272,7 +272,7 @@ TEST(McStructureBuilder, WritesVersion2IntArraysAndOmitsEmptyLayer) {
     auto structure = bl::mcstructure_builder({2, 2, 2}, {10, 20, 30}, 2).set_block({1, 1, 1}, stone.get()).build();
 
     EXPECT_EQ(structure.version(), 2);
-    const auto raw = structure.to_raw();
+    const auto raw = structure.serialize();
     auto parsed = bl::nbt::parse_one(std::span(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
     ASSERT_TRUE(parsed);
     auto* root = parsed.root;
@@ -299,7 +299,7 @@ TEST(McStructureBuilder, SerializeBlockEntities) {
     auto structure =
         bl::mcstructure_builder({2, 2, 2}, {0, 0, 0}).set_block({0, 0, 0}, stone.get()).set_block_entity({1, 1, 1}, chest.get()).build();
 
-    auto dumped = structure.to_raw();
+    auto dumped = structure.serialize();
     EXPECT_NE(dumped.find("block_position_data"), std::string::npos);
     EXPECT_NE(dumped.find("block_entity_data"), std::string::npos);
 
@@ -334,7 +334,7 @@ TEST(McStructureBuilder, WritesBlockEntityWorldPositionFromOrigin) {
     EXPECT_EQ(entity->get("y")->as<bl::nbt::int_tag*>()->value, 22);
     EXPECT_EQ(entity->get("z")->as<bl::nbt::int_tag*>()->value, 33);
 
-    const auto dumped = structure.to_raw();
+    const auto dumped = structure.serialize();
     auto roundtrip = bl::parse_mcstructure(reinterpret_cast<const byte_t*>(dumped.data()), dumped.size());
     ASSERT_EQ(roundtrip.block_entity_count(), 1u);
     EXPECT_EQ(roundtrip.block_entity_local_position(0), (bl::block_pos{1, 2, 3}));
@@ -360,7 +360,7 @@ TEST(McStructureBuilder, PreservesAbsoluteEntityPosition) {
     EXPECT_FLOAT_EQ(position->value[1]->as<const bl::nbt::float_tag*>()->value, 22.0f);
     EXPECT_FLOAT_EQ(position->value[2]->as<const bl::nbt::float_tag*>()->value, -4.25f);
 
-    const auto raw = structure.to_raw();
+    const auto raw = structure.serialize();
     const auto roundtrip = bl::parse_mcstructure(reinterpret_cast<const byte_t*>(raw.data()), raw.size());
     ASSERT_EQ(roundtrip.entity_count(), 1u);
     const auto* roundtripPosition = roundtrip.entities().front()->get("Pos")->as<const bl::nbt::list_tag*>();
@@ -391,7 +391,7 @@ TEST(McStructureBuilder, KeepsDuplicateBlockEntitiesAtDifferentPositions) {
     EXPECT_EQ(second->get("y")->as<bl::nbt::int_tag*>()->value, 1);
     EXPECT_EQ(second->get("z")->as<bl::nbt::int_tag*>()->value, 1);
 
-    auto dumped = structure.to_raw();
+    auto dumped = structure.serialize();
     EXPECT_NE(dumped.find("block_position_data"), std::string::npos);
     EXPECT_NE(dumped.find("block_entity_data"), std::string::npos);
     auto roundtrip = bl::parse_mcstructure(reinterpret_cast<const byte_t*>(dumped.data()), dumped.size());
@@ -414,7 +414,7 @@ TEST(McStructure, UsesBlockPositionDataKeyAsBlockEntityPosition) {
     EXPECT_EQ(entity->get("y")->as<bl::nbt::int_tag*>()->value, 88);
     EXPECT_EQ(entity->get("z")->as<bl::nbt::int_tag*>()->value, 77);
 
-    auto dumped = structure.to_raw();
+    auto dumped = structure.serialize();
     auto roundtrip = bl::parse_mcstructure(reinterpret_cast<const byte_t*>(dumped.data()), dumped.size());
     ASSERT_EQ(roundtrip.block_entity_count(), 1u);
     const auto roundtrip_pos = roundtrip.block_entity_local_position(0);
@@ -428,7 +428,7 @@ TEST(McStructure, SerializeRoundTrip) {
     ASSERT_FALSE(raw.empty());
 
     auto s = bl::parse_mcstructure(raw.data(), raw.size());
-    auto dumped = s.to_raw();
+    auto dumped = s.serialize();
     ASSERT_FALSE(dumped.empty());
     EXPECT_NE(dumped.find("structure_world_origin"), std::string::npos);
 
@@ -452,7 +452,7 @@ TEST(McStructure, SerializeRoundTrip) {
     auto temp =
         std::filesystem::temp_directory_path() /
         ("bedrockmap_mcstructure_" + std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count()) + ".mcstructure");
-    ASSERT_TRUE(s.save_to_file(temp.string()));
+    ASSERT_TRUE(bl::utils::write_file(temp.string(), reinterpret_cast<const byte_t*>(dumped.data()), dumped.size()));
     auto written = bl::utils::read_file(temp.string());
     EXPECT_EQ(std::vector<byte_t>(dumped.begin(), dumped.end()), written);
     std::filesystem::remove(temp);

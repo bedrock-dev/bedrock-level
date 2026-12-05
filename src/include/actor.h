@@ -12,12 +12,12 @@ namespace bl {
     class bedrock_level;
     class actor {
        public:
-        bool load(const byte_t* data, size_t len);
+        bool deserialize(const byte_t* data, size_t len);
 
-        bool load_from_nbt(bl::nbt::compound_tag* nbt);
+        bool deserialize(const bl::nbt::compound_tag* nbt);
 
         /// Take ownership of nbt (no deep copy); on failure the caller keeps ownership
-        bool load_from_nbt_owned(bl::nbt::compound_tag* nbt);
+        bool deserialize_owned(bl::nbt::compound_tag* nbt);
 
         [[nodiscard]] static std::optional<vec3> position_from_nbt(const bl::nbt::compound_tag* nbt);
 
@@ -55,7 +55,7 @@ namespace bl {
         actor() = default;
 
        private:
-        bool preload(bl::nbt::compound_tag* root);
+        bool preload(const bl::nbt::compound_tag* root);
 
         bool loaded_ = false;
         int64_t uid_{-1};
@@ -70,7 +70,7 @@ namespace bl {
     // Actor digest entries map a chunk digest key to actorprefix + uid keys.
 
     struct actor_digest_list {
-        bool load(std::string_view raw) {
+        bool deserialize(std::string_view raw) {
             if (raw.size() % 8 != 0) return false;
             const size_t actor_num = raw.size() / 8;
             if (actor_num == 0) return true;

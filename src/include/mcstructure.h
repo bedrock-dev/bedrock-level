@@ -56,8 +56,7 @@ namespace bl {
         [[nodiscard]] const palette_entry* block_at(int layer, int x, int y, int z) const noexcept;
         [[nodiscard]] const palette_entry* block_at(int x, int y, int z) const noexcept;
 
-        [[nodiscard]] std::string to_raw() const;
-        [[nodiscard]] bool save_to_file(const std::string& file_name) const;
+        [[nodiscard]] std::string serialize() const;
 
         std::string dump() const;
 

@@ -85,7 +85,7 @@ class PaletteBenchmark : public ::testing::Test {
             auto raw = bl::utils::read_file(f);
             if (raw.empty()) continue;
             bl::raw_chunk rc;
-            if (rc.from_raw(raw)) {
+            if (rc.deserialize(raw)) {
                 collect_palette_raws(rc, raw_palettes_);
             }
         }
@@ -137,7 +137,7 @@ TEST_F(PaletteBenchmark, SerializeAllPalettes) {
     EXPECT_GT(total_bytes, 0u);
 }
 
-// parse -> to_raw must reproduce the input bytes exactly (parse/serialize are inverses)
+// parse -> serialize must reproduce the input bytes exactly (parse/serialize are inverses)
 TEST_F(PaletteBenchmark, RoundTrip) {
     size_t ok = 0;
     for (auto& raw : raw_palettes_) {

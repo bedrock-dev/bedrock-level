@@ -188,8 +188,7 @@ namespace bl::nbt {
             }
             case List: {
                 tag_type child_type{};
-                if (!read_type(child_type) || !read_i32(signed_count) || signed_count < 0 ||
-                    (signed_count != 0 && child_type == End)) {
+                if (!read_type(child_type) || !read_i32(signed_count) || signed_count < 0 || (signed_count != 0 && child_type == End)) {
                     fail(parse_error::invalid_list_length);
                     return false;
                 }
@@ -321,6 +320,125 @@ namespace bl::nbt {
             default:
                 fail(parse_error::invalid_tag_type);
                 return {};
+        }
+    }
+
+    std::string abstract_tag::serialize() const {
+        std::string output;
+        output.reserve(3 + key_.size());
+        writer(output).write_tag(*this);
+        return output;
+    }
+
+    writer::writer(std::string& output) noexcept : output_(output) {}
+
+    void writer::write_string(std::string_view value) {
+        detail::append_u16_le(output_, static_cast<uint16_t>(value.size()));
+        output_.append(value.data(), value.size());
+    }
+
+    void writer::write_header(tag_type type, std::string_view key) {
+        output_.push_back(static_cast<byte_t>(type));
+        write_string(key);
+    }
+
+    void writer::begin_compound(std::string_view key) { write_header(Compound, key); }
+
+    void writer::end_compound() { output_.push_back(static_cast<byte_t>(End)); }
+
+    void writer::write_int(std::string_view key, int32_t value) {
+        write_header(Int, key);
+        detail::append_scalar_le(output_, value);
+    }
+
+    void writer::write_i32(int32_t value) { detail::append_scalar_le(output_, value); }
+
+    void writer::write_int_values(std::span<const int32_t> values) {
+        if constexpr (std::endian::native == std::endian::little) {
+            if (!values.empty()) output_.append(reinterpret_cast<const char*>(values.data()), values.size_bytes());
+        } else {
+            for (const int32_t value : values) detail::append_scalar_le(output_, value);
+        }
+    }
+
+    void writer::write_list_header(tag_type child_type, int32_t count) {
+        output_.push_back(static_cast<byte_t>(child_type));
+        detail::append_scalar_le(output_, count);
+    }
+
+    void writer::begin_list(std::string_view key, tag_type child_type, int32_t count) {
+        write_header(List, key);
+        write_list_header(child_type, count);
+    }
+
+    void writer::write_int_list(std::string_view key, std::span<const int32_t> values) {
+        begin_list(key, Int, static_cast<int32_t>(values.size()));
+        write_int_values(values);
+    }
+
+    void writer::write_tag(const abstract_tag& tag) {
+        write_header(tag.type(), tag.key());
+        write_payload(tag);
+    }
+
+    void writer::write_payload(const abstract_tag& tag) {
+        switch (tag.type()) {
+            case Compound: {
+                const auto& compound = static_cast<const compound_tag&>(tag);
+                for (const auto& [key, child] : compound.value) {
+                    static_cast<void>(key);
+                    if (child) write_tag(*child);
+                }
+                end_compound();
+                return;
+            }
+            case List: {
+                const auto& list = static_cast<const list_tag&>(tag);
+                tag_type child_type = End;
+                int32_t count = 0;
+                for (const auto* child : list.value) {
+                    if (!child) continue;
+                    if (count == 0) child_type = child->type();
+                    ++count;
+                }
+                write_list_header(child_type, count);
+                for (const auto* child : list.value) {
+                    if (child) write_payload(*child);
+                }
+                return;
+            }
+            case Byte:
+                detail::append_scalar_le(output_, static_cast<const byte_tag&>(tag).value);
+                return;
+            case Short:
+                detail::append_scalar_le(output_, static_cast<const short_tag&>(tag).value);
+                return;
+            case Int:
+                detail::append_scalar_le(output_, static_cast<const int_tag&>(tag).value);
+                return;
+            case Long:
+                detail::append_scalar_le(output_, static_cast<const long_tag&>(tag).value);
+                return;
+            case Float:
+                detail::append_scalar_le(output_, static_cast<const float_tag&>(tag).value);
+                return;
+            case Double:
+                detail::append_scalar_le(output_, static_cast<const double_tag&>(tag).value);
+                return;
+            case ByteArray:
+                write_array_values(static_cast<const byte_array_tag&>(tag).value);
+                return;
+            case String:
+                write_string(static_cast<const string_tag&>(tag).value);
+                return;
+            case IntArray:
+                write_array_values(static_cast<const int_array_tag&>(tag).value);
+                return;
+            case LongArray:
+                write_array_values(static_cast<const long_array_tag&>(tag).value);
+                return;
+            case End:
+                return;
         }
     }
 

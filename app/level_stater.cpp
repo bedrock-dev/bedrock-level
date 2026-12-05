@@ -247,7 +247,7 @@ bool exportChunk(bl::bedrock_level& level, const bl::chunk_pos& cp, const fs::pa
     }
 
     if (!unpack) {
-        auto raw = rc.to_raw();
+        auto raw = rc.serialize();
         auto path = outDir / (chunkDirName(cp) + ".bchk");
         bl::utils::write_file(path.string(), raw.data(), raw.size());
         printf("  wrote %s (%zu bytes)\n", path.filename().string().c_str(), raw.size());

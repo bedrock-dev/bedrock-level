@@ -299,7 +299,7 @@ LevelDB Value: 连续排列的 NBT Compound 标签
 1. 构造 `Entity` 区块键
 2. 读取原始值
 3. 调用 `read_palette_to_end()` 将连续 NBT 解析为 `compound_tag` 列表
-4. 对每个 NBT 调用 `actor::load_from_nbt(nbt)` 构造 actor 对象
+4. 对每个 NBT 调用 `actor::deserialize(nbt)` 构造 actor 对象
 5. **用完即释放 NBT**（`delete a`），actor 内部持有 copy
 
 这种方式的缺点是：所有实体的数据直接嵌入在区块键中，即使实体跨区块移动也需要更新区块数据。
@@ -338,7 +338,7 @@ LevelDB Value: 单个 NBT Compound 标签
 2. 读取摘要值，解析出该区块所有实体的 UID 列表
 3. 对每个 UID，构造 `actorprefix` + UID 键
 4. 读取独立存储的 NBT 数据
-5. 调用 `actor::load()` 解析 NBT 构造 actor 对象
+5. 调用 `actor::deserialize()` 解析 NBT 构造 actor 对象
 
 ### 6.4 加载流程（两种方式共存）
 
@@ -349,7 +349,7 @@ load_entities():
   ├── 步骤 1: 尝试旧版 Entity 键 (key=50)
   │   ├── 构造 Entity 区块键
   │   ├── 读取键值，解析 NBT 列表
-  │   ├── 对每个 NBT → actor::load_from_nbt()
+  │   ├── 对每个 NBT → actor::deserialize()
   │   └── 释放 NBT
   │
   └── 步骤 2: 尝试新版 Digest 键
@@ -358,7 +358,7 @@ load_entities():
       ├── 对每个 UID:
       │     ├── 构造 "actorprefix" + UID 键 (19 字节)
       │     ├── 读取独立 NBT 数据
-      │     └── actor::load()
+      │     └── actor::deserialize()
       └── Actor 合并到区块的 entities_ 列表
 ```
 
@@ -381,7 +381,7 @@ load_entities():
 
 ```
 /* 实体摘要信息
- * key - "digp" + chunk_pos.to_raw()
+ * key - "digp" + actor_digest_key.serialize()
  * value = key*
  * key = "actorprefix" + uid
  */

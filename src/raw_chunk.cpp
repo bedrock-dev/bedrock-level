@@ -48,7 +48,7 @@ namespace bl {
         for (auto kt : MARKER_KEYS) {
             bl::chunk_key key{kt, this->pos_};
             std::string raw;
-            const bool present = level.load_raw(key.to_raw(), raw);
+            const bool present = level.load_raw(key.serialize(), raw);
             if (present && (!bl::config::strict_chunk_existence() || !raw.empty())) {
                 valid = true;
                 parse_chunk_format(raw, this->chunk_format_);
@@ -102,13 +102,13 @@ namespace bl {
                 continue;
             bl::chunk_key key{kt, this->pos_};
             std::string raw;
-            if (level.load_raw(key.to_raw(), raw) && !raw.empty()) {
+            if (level.load_raw(key.serialize(), raw) && !raw.empty()) {
                 this->data_[kt] = std::move(raw);
             }
         }
 
         if (has_flag(policy, chunk_load_policy::Jigsaw)) {
-            const auto prefix = bl::chunk_key{chunk_key::JigsawStructureBlueprint, this->pos_}.to_raw().substr(0, 13);
+            const auto prefix = bl::chunk_key{chunk_key::JigsawStructureBlueprint, this->pos_}.serialize().substr(0, 13);
             std::unique_ptr<leveldb::Iterator> iterator(level.db()->NewIterator(level.bulk_read_options()));
             for (iterator->Seek(prefix); iterator->Valid(); iterator->Next()) {
                 const auto& db_key = iterator->key();
@@ -125,7 +125,7 @@ namespace bl {
             for (int sub_index = min_index; sub_index <= max_index; sub_index++) {
                 bl::chunk_key key{chunk_key::SubChunkTerrain, this->pos_, static_cast<int8_t>(sub_index)};
                 std::string raw;
-                level.load_raw(key.to_raw(), raw);
+                level.load_raw(key.serialize(), raw);
                 this->sub_chunk_data_[static_cast<int8_t>(sub_index)] = std::move(raw);
             }
         }
@@ -133,10 +133,10 @@ namespace bl {
         if (has_flag(policy, chunk_load_policy::Actor)) {
             bl::actor_digest_key digest_key{this->pos_};
             std::string raw;
-            if (level.load_raw(digest_key.to_raw(), raw) && !raw.empty()) {
+            if (level.load_raw(digest_key.serialize(), raw) && !raw.empty()) {
                 this->actor_digest_ = raw;
                 bl::actor_digest_list list;
-                list.load(raw);
+                list.deserialize(raw);
                 for (auto& key : list.actor_digests_) {
                     auto actor_key = std::string(storage_key::actor) + key;
                     std::string raw_actor;
@@ -164,27 +164,27 @@ namespace bl {
         for (auto& [kt, raw] : this->data_) {
             bl::chunk_key key{kt, this->pos_};
             if (clear || raw.empty()) {
-                batch.Delete(key.to_raw());
+                batch.Delete(key.serialize());
             } else {
-                batch.Put(key.to_raw(), raw);
+                batch.Put(key.serialize(), raw);
             }
         }
 
         for (const auto& [identifier_hash, raw] : this->jigsaw_data_) {
             const bl::chunk_key key{chunk_key::JigsawStructureBlueprint, this->pos_, 0, identifier_hash};
             if (clear) {
-                batch.Delete(key.to_raw());
+                batch.Delete(key.serialize());
             } else {
-                batch.Put(key.to_raw(), raw);
+                batch.Put(key.serialize(), raw);
             }
         }
 
         for (auto& [index, raw] : this->sub_chunk_data_) {
             bl::chunk_key key{chunk_key::SubChunkTerrain, this->pos_, index};
             if (clear || raw.empty()) {
-                batch.Delete(key.to_raw());
+                batch.Delete(key.serialize());
             } else {
-                batch.Put(key.to_raw(), raw);
+                batch.Put(key.serialize(), raw);
             }
         }
 
@@ -193,10 +193,10 @@ namespace bl {
                 batch.Delete(std::string(storage_key::actor) + uid);
             }
             bl::actor_digest_key digest_key{this->pos_};
-            batch.Delete(digest_key.to_raw());
+            batch.Delete(digest_key.serialize());
         } else {
             bl::actor_digest_key digest_key{this->pos_};
-            batch.Put(digest_key.to_raw(), this->actor_digest_);
+            batch.Put(digest_key.serialize(), this->actor_digest_);
             for (auto& [uid, raw] : this->entities_) {
                 batch.Put(std::string(storage_key::actor) + uid, raw);
             }
@@ -204,7 +204,7 @@ namespace bl {
         return true;
     }
 
-    std::vector<byte_t> raw_chunk::to_raw() {
+    std::vector<byte_t> raw_chunk::serialize() const {
         size_t size = 4 /*magic*/ + 3 * 4 /*pos*/ + 4 /*data count*/;
         for (auto& [kt, raw] : data_) {
             size += 4 /*kt*/ + 4 /*len*/ + raw.size();
@@ -264,7 +264,7 @@ namespace bl {
         return buf;
     }
 
-    bool raw_chunk::from_raw(const std::vector<byte_t>& data) {
+    bool raw_chunk::deserialize(const std::vector<byte_t>& data) {
         if (data.size() < 4 || data[0] != 'B' || data[1] != 'C' || data[2] != 'H' || data[3] != 'K') {
             return false;
         }
@@ -383,9 +383,9 @@ namespace bl {
         if (auto it = data_.find(chunk_key::HardCodedSpawnAreas); it != data_.end()) {
             auto& data = it->second;
             bl::hardcoded_spawn_area_list list;
-            if (list.from_raw(data)) {
+            if (list.deserialize(data)) {
                 offset_hardcoded_spawn_areas_pos(list, dx, dz);
-                data = list.to_raw();
+                data = list.serialize();
             }
         }
 
@@ -399,7 +399,7 @@ namespace bl {
                 for (auto* p : parsed.roots) {
                     if (!p) continue;
                     actor ac;
-                    if (ac.load_from_nbt(p)) {
+                    if (ac.deserialize(p)) {
                         auto uid = level->generate_actor_uid();
                         ac.reassign_uid(uid);
                         ac.offset_pos(static_cast<float>(dx), 0.0f, static_cast<float>(dz));
@@ -415,7 +415,7 @@ namespace bl {
         std::map<std::string, std::string> new_entities;
         for (auto& [uid, raw] : entities_) {
             actor ac;
-            if (ac.load(reinterpret_cast<const byte_t*>(raw.data()), raw.size())) {
+            if (ac.deserialize(reinterpret_cast<const byte_t*>(raw.data()), raw.size())) {
                 auto new_uid = level->generate_actor_uid();
                 ac.reassign_uid(new_uid);
                 ac.offset_pos(static_cast<float>(dx), 0.0f, static_cast<float>(dz));

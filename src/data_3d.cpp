@@ -129,7 +129,7 @@ namespace bl {
         }
     }  // namespace
 
-    bool biome3d::load_from_d3d(const byte_t* data, size_t len) {
+    bool biome3d::deserialize_d3d(const byte_t* data, size_t len) {
         int index = 0;
         if (len < 512) {
             LOG_F(ERROR, "Invalid Data3d format");
@@ -206,7 +206,7 @@ namespace bl {
         }
         return y < 0 ? biome::none : this->biomes_[y][cx * 16 + cz];
     }
-    bool biome3d::load_from_d2d(const byte_t* data, size_t len) {
+    bool biome3d::deserialize_d2d(const byte_t* data, size_t len) {
         if (len != 768) {  // 512-byte height map plus 256-byte biome map
             LOG_F(ERROR, "Invalid Data2d format (%llu)", static_cast<unsigned long long>(len));
             return false;
@@ -237,12 +237,12 @@ namespace bl {
 
         biome3d d3d;
         d3d.set_chunk_pos(chunk.pos());
-        const bool loaded = has3d ? d3d.load_from_d3d(reinterpret_cast<const byte_t*>(payload.data()), payload.size())
-                                  : d3d.load_from_d2d(reinterpret_cast<const byte_t*>(payload.data()), payload.size());
+        const bool loaded = has3d ? d3d.deserialize_d3d(reinterpret_cast<const byte_t*>(payload.data()), payload.size())
+                                  : d3d.deserialize_d2d(reinterpret_cast<const byte_t*>(payload.data()), payload.size());
         if (!loaded) return false;
 
         d3d.set_all(b);
-        chunk.set_normal(has3d ? chunk_key::Data3D : chunk_key::Data2D, d3d.to_raw());
+        chunk.set_normal(has3d ? chunk_key::Data3D : chunk_key::Data2D, d3d.serialize());
         return true;
     }
 
@@ -252,7 +252,7 @@ namespace bl {
         this->height_map_[x + z * 16] = static_cast<int16_t>(world_y - my);
     }
 
-    std::string biome3d::to_raw() const {
+    std::string biome3d::serialize() const {
         if (!this->use_3d_biome_maps_) {
             std::string result;
             result.reserve(512 + 256);

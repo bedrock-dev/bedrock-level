@@ -130,9 +130,9 @@ namespace bl {
         // Raw value used for a column with no blocks.
         static constexpr int16_t VOID_HEIGHT = -128;
 
-        bool load_from_d3d(const byte_t* data, size_t len);
+        bool deserialize_d3d(const byte_t* data, size_t len);
 
-        bool load_from_d2d(const byte_t* data, size_t len);
+        bool deserialize_d2d(const byte_t* data, size_t len);
 
         inline int height(int x, int z) {
             // Only Data3D applies the dimension Y offset.
@@ -162,7 +162,7 @@ namespace bl {
         /// Marks a column as holding no block; see VOID_HEIGHT.
         void set_void_height(int x, int z) { this->height_map_[x + z * 16] = VOID_HEIGHT; }
 
-        [[nodiscard]] std::string to_raw() const;
+        [[nodiscard]] std::string serialize() const;
 
        private:
         static constexpr std::array<int16_t, 256> make_invalid_height_map() {

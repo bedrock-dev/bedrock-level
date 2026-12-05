@@ -66,14 +66,14 @@ namespace bl {
         sub_chunk() = default;
         ~sub_chunk();
 
-        bool load(std::span<const byte_t> data);
-        bool load(const byte_t* data, size_t len) { return load(std::span<const byte_t>(data, len)); }
+        bool deserialize(std::span<const byte_t> data);
+        bool deserialize(const byte_t* data, size_t len) { return deserialize(std::span<const byte_t>(data, len)); }
 
         /// Serialize to a SubChunkTerrain payload.
-        [[nodiscard]] std::string to_raw() const;
+        [[nodiscard]] std::string serialize() const;
 
         void set_version(SubChunkVersion version) { this->version_ = static_cast<uint8_t>(version); }
-        /// Raw on-disk version byte; UNSET_SUB_CHUNK_VERSION until load() or set_version() runs.
+        /// Raw on-disk version byte; UNSET_SUB_CHUNK_VERSION until deserialize() or set_version() runs.
         [[nodiscard]] inline uint8_t version() const { return this->version_; }
 
         void set_y_index(int8_t y_index) { this->y_index_ = y_index; }

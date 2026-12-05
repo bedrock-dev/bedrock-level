@@ -66,8 +66,8 @@ namespace bl {
 
         bool write(leveldb::WriteBatch& batch, bool clear);
 
-        std::vector<byte_t> to_raw();
-        bool from_raw(const std::vector<byte_t>& data);
+        [[nodiscard]] std::vector<byte_t> serialize() const;
+        bool deserialize(const std::vector<byte_t>& data);
 
         [[nodiscard]] std::string_view get_normal_key(chunk_key::key_type key) const noexcept;
         [[nodiscard]] std::string_view get_sub_chunk(int8_t yindex) const noexcept;

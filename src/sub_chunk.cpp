@@ -79,7 +79,7 @@ namespace bl {
         for (auto& entry : this->palette) delete entry.tag;
     }
 
-    bool sub_chunk::load(std::span<const byte_t> data) {
+    bool sub_chunk::deserialize(std::span<const byte_t> data) {
         size_t idx = 0;
         size_t header_read{0};
         uint8_t layers_num = 0;
@@ -114,7 +114,7 @@ namespace bl {
         return idx == data.size();
     }
 
-    std::string sub_chunk::to_raw() const {
+    std::string sub_chunk::serialize() const {
         uint8_t version = this->version_;
         if (!is_supported_sub_chunk_version(version)) {
             LOG_F(WARNING, "Sub chunk version %u is not a valid on-disk value, writing v9", version);

@@ -111,22 +111,9 @@ namespace bl::nbt {
         [[nodiscard]] virtual std::string value_string() const = 0;
         [[nodiscard]] virtual abstract_tag* copy() const = 0;
         [[nodiscard]] virtual std::string restricted_value_string() const { return this->value_string(); }
-        [[nodiscard]] std::string serialize() const {
-            std::string out;
-            out.reserve(3 + this->key_.size());
-            this->serialize_into(out);
-            return out;
-        }
+        [[nodiscard]] std::string serialize() const;
         [[nodiscard]] const std::string& key() const { return this->key_; }
         void set_key(std::string_view key) { this->key_ = key; }
-
-        void serialize_into(std::string& out) const {
-            out.push_back(static_cast<char>(this->type()));
-            this->write_key(out);
-            this->write_payload(out);
-        }
-
-        virtual void write_payload(std::string& out) const = 0;
 
         template <typename T>
         [[nodiscard]] T as() noexcept {
@@ -161,13 +148,6 @@ namespace bl::nbt {
         virtual ~abstract_tag() = default;
 
        protected:
-        void write_key(std::string& out) const {
-            if (this->key_.size() > std::numeric_limits<uint16_t>::max()) return;
-            auto size = static_cast<uint16_t>(this->key_.size());
-            detail::append_u16_le(out, size);
-            out += this->key_;
-        }
-
         std::string key_;
     };
 
@@ -309,14 +289,6 @@ namespace bl::nbt {
 
         ~compound_tag() override = default;
 
-       public:
-        void write_payload(std::string& out) const override {
-            for (auto& kv : this->value) {
-                kv.second->serialize_into(out);
-            }
-            out.push_back(static_cast<char>(bl::nbt::tag_type::End));
-        }
-
         tag_map value;
     };
 
@@ -396,20 +368,6 @@ namespace bl::nbt {
 
         ~list_tag() override;
         std::vector<abstract_tag*> value;
-
-       public:
-        void write_payload(std::string& out) const override {
-            auto child_type = End;
-            if (!value.empty()) {
-                child_type = value[0]->type();
-            }
-            out.push_back(static_cast<char>(child_type));
-            auto sz = static_cast<int32_t>(value.size());
-            detail::append_scalar_le(out, sz);
-            for (auto* child : value) {
-                child->write_payload(out);
-            }
-        }
     };
 
     struct string_tag : public abstract_tag {
@@ -433,13 +391,6 @@ namespace bl::nbt {
 
         ~string_tag() override = default;
         std::string value;
-
-       public:
-        void write_payload(std::string& out) const override {
-            auto len = static_cast<uint16_t>(this->value.size());
-            detail::append_u16_le(out, len);
-            out += this->value;
-        }
     };
 
     template <typename ValueType, tag_type TT, size_t ValueSize>
@@ -462,9 +413,6 @@ namespace bl::nbt {
 
         ~scalar_tag() override = default;
         ValueType value{};
-
-       public:
-        void write_payload(std::string& out) const override { detail::append_scalar_le(out, this->value); }
     };
 
     using short_tag = scalar_tag<int16_t, Short, 2>;
@@ -508,18 +456,6 @@ namespace bl::nbt {
         }
         ~array_tag() override = default;
         std::vector<ElemType> value;
-
-       public:
-        void write_payload(std::string& out) const override {
-            auto size = static_cast<int32_t>(this->value.size());
-            detail::append_scalar_le(out, size);
-            if constexpr (sizeof(ElemType) == 1 || std::endian::native == std::endian::little) {
-                if (!this->value.empty())
-                    out.append(reinterpret_cast<const char*>(this->value.data()), this->value.size() * sizeof(ElemType));
-            } else {
-                for (const auto value : this->value) detail::append_scalar_le(out, value);
-            }
-        }
     };
 
     using byte_array_tag = array_tag<int8_t, ByteArray>;
@@ -624,6 +560,40 @@ namespace bl::nbt {
         std::span<const byte_t> data_;
         size_t position_{0};
         parse_error error_{parse_error::none};
+    };
+
+    /// Bounded NBT writer shared by object serialization and compact formats.
+    class writer {
+       public:
+        explicit writer(std::string& output) noexcept;
+
+        void begin_compound(std::string_view key);
+        void end_compound();
+        void write_int(std::string_view key, int32_t value);
+        void write_int_list(std::string_view key, std::span<const int32_t> values);
+        void begin_list(std::string_view key, tag_type child_type, int32_t count);
+        void write_list_header(tag_type child_type, int32_t count);
+        void write_i32(int32_t value);
+        void write_int_values(std::span<const int32_t> values);
+        void write_tag(const abstract_tag& tag);
+        void write_payload(const abstract_tag& tag);
+
+       private:
+        template <typename T>
+        void write_array_values(const std::vector<T>& values) {
+            write_i32(static_cast<int32_t>(values.size()));
+            if constexpr (sizeof(T) == 1 || std::endian::native == std::endian::little) {
+                if (!values.empty()) {
+                    output_.append(reinterpret_cast<const char*>(values.data()), values.size() * sizeof(T));
+                }
+            } else {
+                for (const T value : values) detail::append_scalar_le(output_, value);
+            }
+        }
+        void write_header(tag_type type, std::string_view key);
+        void write_string(std::string_view value);
+
+        std::string& output_;
     };
 
     /// Parse one compound value from a bounded byte range.

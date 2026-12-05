@@ -28,7 +28,7 @@ namespace bl {
        public:
         bool load_from_file(const std::string& path, leveldb::Env* env = nullptr);
 
-        bool load_from_raw_data(const std::vector<byte_t>& data);
+        bool deserialize(const std::vector<byte_t>& data);
 
         void set_nbt(bl::nbt::compound_tag* tag);
 
@@ -41,7 +41,7 @@ namespace bl {
 
         [[nodiscard]] const std::string& header() { return this->header_; }
 
-        [[nodiscard]] std::string to_raw() const;
+        [[nodiscard]] std::string serialize() const;
 
         ~level_dat();
 

@@ -119,7 +119,7 @@ namespace bl {
 
         [[maybe_unused]] const static chunk_key INVALID_CHUNK_KEY;
 
-        [[nodiscard]] std::string to_raw() const;
+        [[nodiscard]] std::string serialize() const;
 
         key_type type{Unknown};
         chunk_pos cp;
@@ -148,7 +148,7 @@ namespace bl {
 
         [[nodiscard]] std::string to_string() const;
 
-        [[nodiscard]] std::string to_raw() const;
+        [[nodiscard]] std::string serialize() const;
     };
 
     struct village_key {
@@ -162,7 +162,7 @@ namespace bl {
 
         static village_key parse(std::string_view key);
 
-        [[nodiscard]] std::string to_raw() const;
+        [[nodiscard]] std::string serialize() const;
 
         std::string uuid;
         int dim{0};
@@ -201,8 +201,8 @@ namespace bl {
         }
 
         // payload layout: int32 count, then count * (min x/y/z, max x/y/z int32s + 1 type byte)
-        bool from_raw(std::string_view raw);
-        [[nodiscard]] std::string to_raw() const;
+        bool deserialize(std::string_view raw);
+        [[nodiscard]] std::string serialize() const;
 
        private:
         std::vector<hardcoded_spawn_area> areas_;

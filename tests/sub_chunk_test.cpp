@@ -1,5 +1,5 @@
 //
-// Round-trip tests for sub_chunk serialization (write_layer + sub_chunk::to_raw).
+// Round-trip tests for sub_chunk serialization (write_layer + sub_chunk::serialize).
 //
 
 #include "sub_chunk.h"
@@ -88,7 +88,7 @@ TEST(SubChunkRoundTrip, PaletteWidths) {
 
         bl::sub_chunk sc;
         sc.set_y_index(3);
-        ASSERT_TRUE(sc.load(reinterpret_cast<const byte_t*>(payload.data()), payload.size()))
+        ASSERT_TRUE(sc.deserialize(reinterpret_cast<const byte_t*>(payload.data()), payload.size()))
             << "count=" << count << " size=" << payload.size();
 
         for (int x = 0; x < 16; x++) {
@@ -100,7 +100,7 @@ TEST(SubChunkRoundTrip, PaletteWidths) {
                 }
             }
         }
-        EXPECT_EQ(sc.to_raw().size(), payload.size()) << "count=" << count;
+        EXPECT_EQ(sc.serialize().size(), payload.size()) << "count=" << count;
     }
 }
 
@@ -177,9 +177,9 @@ TEST(SubChunkBlockEdit, SetBlockRoundTrips) {
     sc.set_block(3, 4, 5, make_block_tag("minecraft:stone"));
     sc.set_block(0, 0, 0, make_block_tag("minecraft:dirt"));
 
-    const auto raw = sc.to_raw();
+    const auto raw = sc.serialize();
     bl::sub_chunk reloaded;
-    ASSERT_TRUE(reloaded.load(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
+    ASSERT_TRUE(reloaded.deserialize(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
 
     EXPECT_EQ(reloaded.get_block_name(3, 4, 5, 0), "minecraft:stone");
     EXPECT_EQ(reloaded.get_block_name(0, 0, 0, 0), "minecraft:dirt");
@@ -193,9 +193,9 @@ TEST(SubChunkBlockEdit, SetBlockCreatesPaddingLayers) {
     sc.set_version(bl::SubChunkVersion::V9);
     sc.set_block(1, 1, 1, make_block_tag("minecraft:water"), 1);
 
-    const auto raw = sc.to_raw();
+    const auto raw = sc.serialize();
     bl::sub_chunk reloaded;
-    ASSERT_TRUE(reloaded.load(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
+    ASSERT_TRUE(reloaded.deserialize(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
 
     EXPECT_EQ(reloaded.get_block_name(1, 1, 1, 0), "minecraft:air") << "padding layer must be air";
     EXPECT_EQ(reloaded.get_block_name(1, 1, 1, 1), "minecraft:water");
@@ -211,9 +211,9 @@ TEST(SubChunkBlockEdit, FillLayerClearsEveryLayer) {
 
     sc.fill_layer(make_block_tag("minecraft:air"));
 
-    const auto raw = sc.to_raw();
+    const auto raw = sc.serialize();
     bl::sub_chunk reloaded;
-    ASSERT_TRUE(reloaded.load(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
+    ASSERT_TRUE(reloaded.deserialize(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
 
     for (int layer = 0; layer < 2; layer++) {
         for (int x = 0; x < 16; x += 7) {
@@ -235,16 +235,16 @@ TEST(SubChunkBlockEdit, FillLayerAllIsNoOpOnEmptySubChunk) {
 
     // Filling "all layers" of a sub_chunk that has none must not invent one.
     sc.fill_layer(make_block_tag("minecraft:stone"));
-    auto raw = sc.to_raw();
+    auto raw = sc.serialize();
     bl::sub_chunk reloaded;
-    ASSERT_TRUE(reloaded.load(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
+    ASSERT_TRUE(reloaded.deserialize(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
     EXPECT_EQ(reloaded.get_block_name(8, 8, 8, 0), "minecraft:unknown") << "no layer was created";
 
     // An explicit index does create the layer.
     sc.fill_layer(make_block_tag("minecraft:stone"), 0);
-    raw = sc.to_raw();
+    raw = sc.serialize();
     bl::sub_chunk second;
-    ASSERT_TRUE(second.load(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
+    ASSERT_TRUE(second.deserialize(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
     EXPECT_EQ(second.get_block_name(8, 8, 8, 0), "minecraft:stone");
 }
 
@@ -257,9 +257,9 @@ TEST(SubChunkBlockEdit, FillLayerSingleLayer) {
 
     sc.fill_layer(make_block_tag("minecraft:air"), 1);
 
-    const auto raw = sc.to_raw();
+    const auto raw = sc.serialize();
     bl::sub_chunk reloaded;
-    ASSERT_TRUE(reloaded.load(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
+    ASSERT_TRUE(reloaded.deserialize(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
     EXPECT_EQ(reloaded.get_block_name(0, 0, 0, 0), "minecraft:stone") << "layer 0 must be untouched";
     EXPECT_EQ(reloaded.get_block_name(0, 0, 0, 1), "minecraft:air");
 }
@@ -274,9 +274,9 @@ TEST(SubChunkBlockEdit, FillBlocksBoxIsExclusiveAtMax) {
     const bl::block_box box{{1, 2, 3}, {4, 5, 6}};
     sc.fill_blocks(box, make_block_tag("minecraft:gold_block"));
 
-    const auto raw = sc.to_raw();
+    const auto raw = sc.serialize();
     bl::sub_chunk reloaded;
-    ASSERT_TRUE(reloaded.load(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
+    ASSERT_TRUE(reloaded.deserialize(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
 
     EXPECT_EQ(reloaded.get_block_name(0, 0, 0, 0), "minecraft:stone") << "outside the box";
     EXPECT_EQ(reloaded.get_block_name(1, 2, 3, 0), "minecraft:gold_block") << "min corner is inside";
@@ -294,9 +294,9 @@ TEST(SubChunkBlockEdit, FillBlocksBoxIsClipped) {
     // Explicit layer: the default (-1) means "existing layers only" and this sub_chunk is empty.
     sc.fill_blocks(box, make_block_tag("minecraft:stone"), 0);
 
-    const auto raw = sc.to_raw();
+    const auto raw = sc.serialize();
     bl::sub_chunk reloaded;
-    ASSERT_TRUE(reloaded.load(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
+    ASSERT_TRUE(reloaded.deserialize(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
     EXPECT_EQ(reloaded.get_block_name(0, 12, 0, 0), "minecraft:stone") << "clipped corner is filled";
     EXPECT_EQ(reloaded.get_block_name(15, 15, 15, 0), "minecraft:stone");
     EXPECT_EQ(reloaded.get_block_name(0, 11, 0, 0), "minecraft:air") << "below the clipped box";
@@ -312,9 +312,9 @@ TEST(SubChunkBlockEdit, FillBlocksBoxAllLayers) {
     const bl::block_box box{{2, 2, 2}, {4, 4, 4}};
     sc.fill_blocks(box, make_block_tag("minecraft:gold_block"));
 
-    const auto raw = sc.to_raw();
+    const auto raw = sc.serialize();
     bl::sub_chunk reloaded;
-    ASSERT_TRUE(reloaded.load(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
+    ASSERT_TRUE(reloaded.deserialize(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
     for (int layer = 0; layer < 2; layer++) {
         EXPECT_EQ(reloaded.get_block_name(2, 2, 2, layer), "minecraft:gold_block") << "layer=" << layer;
         EXPECT_EQ(reloaded.get_block_name(7, 7, 7, layer), "minecraft:air") << "layer=" << layer;
@@ -363,9 +363,9 @@ TEST(SubChunkBlockEdit, CompactForwardsToEveryLayer) {
 
     sc.compact();
 
-    const auto raw = sc.to_raw();
+    const auto raw = sc.serialize();
     bl::sub_chunk reloaded;
-    ASSERT_TRUE(reloaded.load(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
+    ASSERT_TRUE(reloaded.deserialize(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
     for (int layer = 0; layer < 2; layer++) {
         const char* expected = layer == 0 ? "minecraft:stone" : "minecraft:water";
         EXPECT_EQ(reloaded.get_block_name(0, 0, 0, layer), expected) << "layer=" << layer;
@@ -383,12 +383,12 @@ TEST(SubChunkBlockEdit, CompactLoadedSubChunkIsStable) {
     const auto payload = build_payload(names, blocks, 0);
 
     bl::sub_chunk sc;
-    ASSERT_TRUE(sc.load(reinterpret_cast<const byte_t*>(payload.data()), payload.size()));
+    ASSERT_TRUE(sc.deserialize(reinterpret_cast<const byte_t*>(payload.data()), payload.size()));
     sc.compact();
 
-    const auto again = sc.to_raw();
+    const auto again = sc.serialize();
     bl::sub_chunk reloaded;
-    ASSERT_TRUE(reloaded.load(reinterpret_cast<const byte_t*>(again.data()), again.size()));
+    ASSERT_TRUE(reloaded.deserialize(reinterpret_cast<const byte_t*>(again.data()), again.size()));
     // Walk x/y/z and derive the flat index the same way palette_entry_at does, rather than
     // inverting it by hand -- idx = y + z * 16 + x * 256.
     for (int x = 0; x < 16; x += 3) {
@@ -399,7 +399,7 @@ TEST(SubChunkBlockEdit, CompactLoadedSubChunkIsStable) {
             }
         }
     }
-    EXPECT_EQ(sc.to_raw(), again) << "a second compact/to_raw must be byte-stable";
+    EXPECT_EQ(sc.serialize(), again) << "a second compact/serialize must be byte-stable";
 }
 
 // A layer filled with air and compacted is what deleteBlocks emits: one entry, bits == 0
@@ -426,7 +426,7 @@ TEST(SubChunkRoundTrip, UniformLayerRoundTrip) {
 
     bl::sub_chunk sc;
     sc.set_y_index(0);
-    ASSERT_TRUE(sc.load(reinterpret_cast<const byte_t*>(payload.data()), payload.size()));
+    ASSERT_TRUE(sc.deserialize(reinterpret_cast<const byte_t*>(payload.data()), payload.size()));
 
     // header + version + layers_num + y_index + one NBT compound
     EXPECT_EQ(payload[3], 0) << "uniform layer header should be 0";
@@ -452,29 +452,29 @@ TEST(SubChunkSerialization, DoesNotCollapseSemanticallyUniformLayer) {
     EXPECT_EQ(static_cast<uint8_t>(payload[3]), 2) << "2-entry palette must stay bit-packed even when all blocks are identical";
 
     bl::sub_chunk sc;
-    ASSERT_TRUE(sc.load(reinterpret_cast<const byte_t*>(payload.data()), payload.size()));
+    ASSERT_TRUE(sc.deserialize(reinterpret_cast<const byte_t*>(payload.data()), payload.size()));
     EXPECT_EQ(sc.get_block_name(0, 0, 0, 0), "minecraft:stone");
 
     // and a round trip must stay faithful rather than normalizing to uniform
-    const auto reserialized = sc.to_raw();
+    const auto reserialized = sc.serialize();
     EXPECT_EQ(static_cast<uint8_t>(reserialized[3]), static_cast<uint8_t>(payload[3]));
     EXPECT_EQ(reserialized.size(), payload.size());
 }
 
-// A built (never loaded) sub_chunk has no version byte; to_raw has to fall back to v9
+// A built (never loaded) sub_chunk has no version byte; serialize has to fall back to v9
 // rather than emit the unset marker, which no reader accepts.
 TEST(SubChunkVersionTest, UnsetVersionFallsBackToV9) {
     bl::sub_chunk sc;
     EXPECT_EQ(sc.version(), bl::UNSET_SUB_CHUNK_VERSION);
 
-    const auto raw = sc.to_raw();
+    const auto raw = sc.serialize();
     ASSERT_GE(raw.size(), 2u);
     EXPECT_EQ(static_cast<uint8_t>(raw[0]), static_cast<uint8_t>(bl::SubChunkVersion::V9));
 
     // The fallback must also emit the v9-only Y index byte, otherwise layers would
     // shift by one byte and land at the wrong height.
     bl::sub_chunk reloaded;
-    EXPECT_TRUE(reloaded.load(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
+    EXPECT_TRUE(reloaded.deserialize(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
     EXPECT_EQ(reloaded.version(), static_cast<uint8_t>(bl::SubChunkVersion::V9));
 }
 
@@ -484,10 +484,10 @@ TEST(SubChunkVersionTest, V8KeepsHeaderLayout) {
     const auto payload = build_payload({"minecraft:stone"}, blocks, 7, static_cast<uint8_t>(bl::SubChunkVersion::V8));
 
     bl::sub_chunk sc;
-    ASSERT_TRUE(sc.load(reinterpret_cast<const byte_t*>(payload.data()), payload.size()));
+    ASSERT_TRUE(sc.deserialize(reinterpret_cast<const byte_t*>(payload.data()), payload.size()));
     EXPECT_EQ(sc.version(), static_cast<uint8_t>(bl::SubChunkVersion::V8));
 
-    const auto reserialized = sc.to_raw();
+    const auto reserialized = sc.serialize();
     EXPECT_EQ(static_cast<uint8_t>(reserialized[0]), static_cast<uint8_t>(bl::SubChunkVersion::V8));
     EXPECT_EQ(reserialized.size(), payload.size());
     EXPECT_EQ(reserialized[2], payload[2]) << "layer body must start right after layers_num for v8";
@@ -501,12 +501,12 @@ TEST(SubChunkVersionTest, UnsupportedVersionIsRejected) {
         payload[0] = static_cast<char>(bogus);
 
         bl::sub_chunk sc;
-        EXPECT_FALSE(sc.load(reinterpret_cast<const byte_t*>(payload.data()), payload.size()))
+        EXPECT_FALSE(sc.deserialize(reinterpret_cast<const byte_t*>(payload.data()), payload.size()))
             << "version " << static_cast<int>(bogus) << " should be rejected";
     }
 }
 
-// Every sub-chunk in the dumped saves must survive load -> to_raw -> load with the
+// Every sub-chunk in the dumped saves must survive load -> serialize -> load with the
 // same geometry and block contents.
 TEST(SubChunkRoundTrip, DumpedChunksSurviveReserialization) {
     const auto files = list_chunk_files();
@@ -522,21 +522,21 @@ TEST(SubChunkRoundTrip, DumpedChunksSurviveReserialization) {
         if (raw_file.empty()) continue;
 
         bl::raw_chunk rc;
-        if (!rc.from_raw(raw_file)) continue;
+        if (!rc.deserialize(raw_file)) continue;
 
         for (const auto& [index, payload] : rc.get_sub_chunks()) {
             if (payload.empty()) continue;
 
             bl::sub_chunk original;
             original.set_y_index(index);
-            ASSERT_TRUE(original.load(reinterpret_cast<const byte_t*>(payload.data()), payload.size()))
+            ASSERT_TRUE(original.deserialize(reinterpret_cast<const byte_t*>(payload.data()), payload.size()))
                 << file << " sub=" << static_cast<int>(index);
 
-            const auto reserialized = original.to_raw();
+            const auto reserialized = original.serialize();
 
             bl::sub_chunk restored;
             restored.set_y_index(index);
-            ASSERT_TRUE(restored.load(reinterpret_cast<const byte_t*>(reserialized.data()), reserialized.size()))
+            ASSERT_TRUE(restored.deserialize(reinterpret_cast<const byte_t*>(reserialized.data()), reserialized.size()))
                 << file << " sub=" << static_cast<int>(index);
 
             EXPECT_EQ(restored.version(), original.version()) << file;
@@ -560,7 +560,7 @@ TEST(SubChunkRoundTrip, DumpedChunksSurviveReserialization) {
             if (reserialized == payload) byte_identical++;
 
             // Second pass has no version tags left to strip, so it must be byte-stable.
-            ASSERT_EQ(restored.to_raw(), reserialized) << file << " sub=" << static_cast<int>(index) << " is not idempotent";
+            ASSERT_EQ(restored.serialize(), reserialized) << file << " sub=" << static_cast<int>(index) << " is not idempotent";
         }
     }
 

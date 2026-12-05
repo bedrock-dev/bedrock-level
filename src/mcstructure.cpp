@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <filesystem>
-#include <fstream>
 #include <limits>
 #include <memory>
 #include <new>
@@ -35,14 +33,6 @@ namespace bl {
         [[nodiscard]] bool is_visible_block_name(std::string_view name) {
             // "minecraft:unknown" means "no usable palette entry here", which must not render.
             return !is_air_block_name(name) && !is_unknown_block_name(name);
-        }
-
-        bl::nbt::list_tag* make_int_list(std::string_view key, int a, int b, int c) {
-            auto* list = new bl::nbt::list_tag(key);
-            list->append(new bl::nbt::int_tag("", a));
-            list->append(new bl::nbt::int_tag("", b));
-            list->append(new bl::nbt::int_tag("", c));
-            return list;
         }
 
         [[nodiscard]] block_pos to_world_pos(const block_pos& origin, const block_pos& local_pos) { return origin + local_pos; }
@@ -272,88 +262,76 @@ namespace bl {
         return nullptr;
     }
 
-    std::string mcstructure::to_raw() const {
-        auto root = std::make_unique<bl::nbt::compound_tag>("");
-        root->put(new bl::nbt::int_tag("format_version", version_));
-        root->put(make_int_list("size", size_x_, size_y_, size_z_));
-
-        auto* structure = new bl::nbt::compound_tag("structure");
-
-        auto* block_indices = new bl::nbt::list_tag("block_indices");
-        for (int layer = 0; layer < 2; ++layer) {
-            // Version 2 stores layers as IntArrayTag and omits an empty extra layer.
-            const bool zero_is_empty = palette_.empty() || !is_visible_block_name(palette_.front().name);
-            const bool extra_layer_empty = std::all_of(layers_[layer].begin(), layers_[layer].end(), [zero_is_empty](int32_t index) {
+    std::string mcstructure::serialize() const {
+        const bool zero_is_empty = palette_.empty() || !is_visible_block_name(palette_.front().name);
+        const bool extra_layer_empty =
+            std::all_of(layers_[1].begin(), layers_[1].end(), [zero_is_empty](int32_t index) {
                 return index < 0 || (zero_is_empty && index == 0);
             });
-            if (version_ == 2 && layer == 1 && extra_layer_empty) {
-                continue;
-            }
+        const int layer_count = version_ == 2 && extra_layer_empty ? 1 : 2;
+
+        std::string raw;
+        raw.reserve(128 + (layers_[0].size() + layers_[1].size()) * sizeof(int32_t));
+        bl::nbt::writer writer(raw);
+
+        writer.begin_compound("");
+        writer.write_int("format_version", version_);
+        writer.write_int_list("size", std::array<int32_t, 3>{size_x_, size_y_, size_z_});
+
+        writer.begin_compound("structure");
+        writer.begin_list("block_indices", version_ == 2 ? bl::nbt::IntArray : bl::nbt::List, layer_count);
+        for (int layer = 0; layer < layer_count; ++layer) {
             if (version_ == 2) {
-                block_indices->append(new bl::nbt::int_array_tag("", layers_[layer]));
+                writer.write_i32(static_cast<int32_t>(layers_[layer].size()));
             } else {
-                auto* layer_list = new bl::nbt::list_tag("");
-                layer_list->value.reserve(layers_[layer].size());
-                for (int32_t index : layers_[layer]) {
-                    layer_list->append(new bl::nbt::int_tag("", index));
-                }
-                block_indices->append(layer_list);
+                writer.write_list_header(bl::nbt::Int, static_cast<int32_t>(layers_[layer].size()));
             }
+            writer.write_int_values(layers_[layer]);
         }
-        structure->put(block_indices);
 
-        auto* entities = new bl::nbt::list_tag("entities");
-        entities->value.reserve(entities_.size());
-        for (auto* entity : entities_) {
-            if (entity) entities->append(entity->copy());
+        size_t entity_count = 0;
+        for (const auto* entity : entities_) {
+            if (entity) ++entity_count;
         }
-        structure->put(entities);
+        writer.begin_list("entities", bl::nbt::Compound, static_cast<int32_t>(entity_count));
+        for (const auto* entity : entities_) {
+            if (entity) writer.write_payload(*entity);
+        }
 
-        auto* palette = new bl::nbt::compound_tag("palette");
-        auto* def = new bl::nbt::compound_tag("default");
+        writer.begin_compound("palette");
+        writer.begin_compound("default");
 
-        auto* block_palette = new bl::nbt::list_tag("block_palette");
-        block_palette->value.reserve(palette_.size());
+        size_t palette_count = 0;
         for (const auto& entry : palette_) {
-            if (entry.tag) block_palette->append(entry.tag->copy());
+            if (entry.tag) ++palette_count;
         }
-        def->put(block_palette);
+        writer.begin_list("block_palette", bl::nbt::Compound, static_cast<int32_t>(palette_count));
+        for (const auto& entry : palette_) {
+            if (entry.tag) writer.write_payload(*entry.tag);
+        }
 
-        auto* block_position_data = new bl::nbt::compound_tag("block_position_data");
+        writer.begin_compound("block_position_data");
         for (size_t i = 0; i < block_entities_.size(); ++i) {
-            auto* block_entity = block_entities_[i];
+            const auto* block_entity = block_entities_[i];
             if (!block_entity) continue;
             const auto pos = i < block_entity_local_positions_.size() ? block_entity_local_positions_[i] : block_pos{0, 0, 0};
-            const int x = pos.x;
-            const int y = pos.y;
-            const int z = pos.z;
-
-            const auto flat = flat_index_from_xyz(x, y, z, size_y_, size_z_);
-            auto* entry = new bl::nbt::compound_tag(std::to_string(flat));
-            auto* block_entity_data = static_cast<bl::nbt::compound_tag*>(block_entity->copy());
-            block_entity_data->set_key("block_entity_data");
-            set_block_entity_pos(block_entity_data, to_world_pos(origin(), pos));
-            entry->put(block_entity_data);
-            block_position_data->put(entry);
+            const auto flat = flat_index_from_xyz(pos.x, pos.y, pos.z, size_y_, size_z_);
+            auto block_entity_data =
+                std::unique_ptr<bl::nbt::compound_tag>(static_cast<bl::nbt::compound_tag*>(block_entity->copy()));
+            set_block_entity_pos(block_entity_data.get(), to_world_pos(origin(), pos));
+            writer.begin_compound(std::to_string(flat));
+            writer.begin_compound("block_entity_data");
+            writer.write_payload(*block_entity_data);
+            writer.end_compound();
         }
-        def->put(block_position_data);
-        palette->put(def);
-        structure->put(palette);
+        writer.end_compound();
+        writer.end_compound();
+        writer.end_compound();
+        writer.end_compound();
 
-        root->put(structure);
-        root->put(make_int_list("structure_world_origin", origin_.x, origin_.y, origin_.z));
-        return root->serialize();
-    }
-
-    bool mcstructure::save_to_file(const std::string& file_name) const {
-        const auto raw = to_raw();
-        std::ofstream output(std::filesystem::path(reinterpret_cast<const char8_t*>(file_name.c_str())), std::ios::binary);
-        if (!output.is_open()) {
-            LOG_F(ERROR, "Can not open file %s", file_name.c_str());
-            return false;
-        }
-        output.write(raw.data(), static_cast<std::streamsize>(raw.size()));
-        return output.good();
+        writer.write_int_list("structure_world_origin", std::array<int32_t, 3>{origin_.x, origin_.y, origin_.z});
+        writer.end_compound();
+        return raw;
     }
 
     void mcstructure_builder::reset_layers() {

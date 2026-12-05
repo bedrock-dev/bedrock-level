@@ -44,7 +44,7 @@ class Data3dBenchmark : public ::testing::Test {
             auto raw = bl::utils::read_file(f);
             if (raw.empty()) continue;
             bl::raw_chunk rc;
-            if (rc.from_raw(raw)) {
+            if (rc.deserialize(raw)) {
                 auto d3d = rc.get_normal_key(bl::chunk_key::Data3D);
                 if (!d3d.empty()) {
                     payloads_.emplace_back(d3d);
@@ -67,18 +67,18 @@ TEST_F(Data3dBenchmark, LoadD3dAll) {
         for (auto& p : payloads_) {
             bl::biome3d d3d;
             d3d.set_chunk_pos(bl::chunk_pos{0, 0, 0});
-            ASSERT_TRUE(d3d.load_from_d3d(reinterpret_cast<const byte_t*>(p.data()), p.size()));
+            ASSERT_TRUE(d3d.deserialize_d3d(reinterpret_cast<const byte_t*>(p.data()), p.size()));
             bytes += p.size();
         }
     }
     auto elapsed_ms = std::chrono::duration<double, std::milli>(steady_clock_t::now() - start).count();
-    std::cout << "load_from_d3d " << payloads_.size() << " chunks -> " << bytes << " bytes in " << elapsed_ms << " ms ("
+    std::cout << "deserialize_d3d " << payloads_.size() << " chunks -> " << bytes << " bytes in " << elapsed_ms << " ms ("
               << elapsed_ms / ROUNDS << " ms/round)\n";
     EXPECT_GT(bytes, 0u);
 }
 
 // serialize parsed biome3d back to bytes
-TEST_F(Data3dBenchmark, ToRawAll) {
+TEST_F(Data3dBenchmark, SerializeAll) {
     constexpr int ROUNDS = 5;
     auto start = steady_clock_t::now();
     size_t bytes = 0;
@@ -86,12 +86,12 @@ TEST_F(Data3dBenchmark, ToRawAll) {
         bytes = 0;
         for (auto& p : payloads_) {
             bl::biome3d d3d;
-            ASSERT_TRUE(d3d.load_from_d3d(reinterpret_cast<const byte_t*>(p.data()), p.size()));
-            bytes += d3d.to_raw().size();
+            ASSERT_TRUE(d3d.deserialize_d3d(reinterpret_cast<const byte_t*>(p.data()), p.size()));
+            bytes += d3d.serialize().size();
         }
     }
     auto elapsed_ms = std::chrono::duration<double, std::milli>(steady_clock_t::now() - start).count();
-    std::cout << "to_raw " << payloads_.size() << " chunks -> " << bytes << " bytes in " << elapsed_ms << " ms (" << elapsed_ms / ROUNDS
+    std::cout << "serialize " << payloads_.size() << " chunks -> " << bytes << " bytes in " << elapsed_ms << " ms (" << elapsed_ms / ROUNDS
               << " ms/round)\n";
     EXPECT_GT(bytes, 0u);
 }
@@ -102,7 +102,7 @@ TEST_F(Data3dBenchmark, BasicCorrectness) {
     for (auto& p : payloads_) {
         bl::biome3d d3d;
         d3d.set_chunk_pos(bl::chunk_pos{0, 0, 0});
-        ASSERT_TRUE(d3d.load_from_d3d(reinterpret_cast<const byte_t*>(p.data()), p.size()));
+        ASSERT_TRUE(d3d.deserialize_d3d(reinterpret_cast<const byte_t*>(p.data()), p.size()));
         auto hm = d3d.height_map();
         for (auto h : hm) {
             if (h != 0) nonzero_height++;
@@ -119,32 +119,32 @@ TEST_F(Data3dBenchmark, BasicCorrectness) {
     EXPECT_GT(nonzero_height, 0u);
 }
 
-// load -> to_raw -> load must be stable (2nd to_raw identical)
+// load -> serialize -> load must be stable (2nd serialize identical)
 TEST_F(Data3dBenchmark, ReSerializeStable) {
     for (auto& p : payloads_) {
         bl::biome3d d1;
-        ASSERT_TRUE(d1.load_from_d3d(reinterpret_cast<const byte_t*>(p.data()), p.size()));
-        auto r1 = d1.to_raw();
+        ASSERT_TRUE(d1.deserialize_d3d(reinterpret_cast<const byte_t*>(p.data()), p.size()));
+        auto r1 = d1.serialize();
 
         bl::biome3d d2;
-        ASSERT_TRUE(d2.load_from_d3d(reinterpret_cast<const byte_t*>(r1.data()), r1.size()));
-        EXPECT_EQ(d2.to_raw(), r1);
+        ASSERT_TRUE(d2.deserialize_d3d(reinterpret_cast<const byte_t*>(r1.data()), r1.size()));
+        EXPECT_EQ(d2.serialize(), r1);
     }
 }
 
-// to_raw() re-packs every biome sub-chunk instead of collapsing it to one biome, so the
+// serialize() re-packs every biome sub-chunk instead of collapsing it to one biome, so the
 // height map and the 3D biome layers must come back out of the serialized payload unchanged.
-TEST_F(Data3dBenchmark, ToRawKeepsHeightAndBiomes) {
+TEST_F(Data3dBenchmark, SerializeKeepsHeightAndBiomes) {
     bl::chunk_pos cp{0, 0, 0};
     for (auto& p : payloads_) {
         bl::biome3d d1;
         d1.set_chunk_pos(cp);
-        ASSERT_TRUE(d1.load_from_d3d(reinterpret_cast<const byte_t*>(p.data()), p.size()));
-        const auto r1 = d1.to_raw();
+        ASSERT_TRUE(d1.deserialize_d3d(reinterpret_cast<const byte_t*>(p.data()), p.size()));
+        const auto r1 = d1.serialize();
 
         bl::biome3d d2;
         d2.set_chunk_pos(cp);
-        ASSERT_TRUE(d2.load_from_d3d(reinterpret_cast<const byte_t*>(r1.data()), r1.size()));
+        ASSERT_TRUE(d2.deserialize_d3d(reinterpret_cast<const byte_t*>(r1.data()), r1.size()));
 
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {

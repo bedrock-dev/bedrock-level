@@ -169,7 +169,7 @@ namespace bl {
 
         auto* copy = static_cast<nbt::compound_tag*>(tag->copy());
         auto* added = new actor();
-        if (!added->load_from_nbt_owned(copy)) {
+        if (!added->deserialize_owned(copy)) {
             delete added;
             delete copy;
             return false;
@@ -254,7 +254,7 @@ namespace bl {
         }
     }
 
-    raw_chunk chunk::to_raw_chunk() {
+    raw_chunk chunk::serialize() {
         this->compact();
         raw_chunk out(this->pos_);
         out.set_chunk_format(this->chunk_format_);
@@ -264,10 +264,10 @@ namespace bl {
         out.set_normal(chunk_key::FinalizedState, FINALIZED_STATE_PAYLOAD);
         for (auto& [index, sub] : this->sub_chunks_) {
             if (!sub) continue;
-            out.set_sub_chunk(static_cast<int8_t>(index), sub->to_raw());
+            out.set_sub_chunk(static_cast<int8_t>(index), sub->serialize());
         }
         // Keep the biome key consistent with the stored payload layout.
-        out.set_normal(this->d3d_.is_3d() ? chunk_key::Data3D : chunk_key::Data2D, this->d3d_.to_raw());
+        out.set_normal(this->d3d_.is_3d() ? chunk_key::Data3D : chunk_key::Data2D, this->d3d_.serialize());
         if (this->block_entities_loaded_) out.set_block_entities(this->block_entities_);
         if (this->entities_loaded_) out.set_entities(this->entities_);
         return out;
@@ -278,7 +278,7 @@ namespace bl {
             if (raw.empty()) continue;
             auto sb = std::make_unique<bl::sub_chunk>();
             sb->set_y_index(sub_index);
-            if (!sb->load(std::span<const byte_t>(reinterpret_cast<const byte_t*>(raw.data()), raw.size()))) {
+            if (!sb->deserialize(std::span<const byte_t>(reinterpret_cast<const byte_t*>(raw.data()), raw.size()))) {
                 LOG_F(ERROR, "Can not load sub chunk (pos = %s, idx = %d, data size = %llu)", pos_.to_string().c_str(), sub_index,
                       static_cast<unsigned long long>(raw.size()));
                 continue;
@@ -291,9 +291,9 @@ namespace bl {
     bool chunk::load_biomes(const bl::raw_chunk& rc) {
         this->d3d_.set_chunk_pos(this->pos_);
         auto raw = rc.get_normal_key(chunk_key::Data3D);
-        if (!raw.empty()) return this->d3d_.load_from_d3d(raw.data(), raw.size());
+        if (!raw.empty()) return this->d3d_.deserialize_d3d(raw.data(), raw.size());
         raw = rc.get_normal_key(chunk_key::Data2D);
-        return !raw.empty() && this->d3d_.load_from_d2d(raw.data(), raw.size());
+        return !raw.empty() && this->d3d_.deserialize_d2d(raw.data(), raw.size());
     }
 
     bool chunk::load_pending_ticks(const bl::raw_chunk& rc) {
@@ -318,7 +318,7 @@ namespace bl {
             }
             for (auto& a : parsed.roots) {
                 auto* ac = new actor;
-                if (ac->load_from_nbt_owned(a)) {
+                if (ac->deserialize_owned(a)) {
                     this->entities_.push_back(ac);
                 } else {
                     delete ac;
@@ -329,13 +329,13 @@ namespace bl {
         const auto& digest_raw = rc.get_actor_digest();
         if (!digest_raw.empty()) {
             bl::actor_digest_list list;
-            list.load(digest_raw);
+            list.deserialize(digest_raw);
             const auto& rc_entities = rc.get_entities();
             for (auto& uid : list.actor_digests_) {
                 auto it = rc_entities.find(uid);
                 if (it != rc_entities.end() && !it->second.empty()) {
                     auto ac = new actor;
-                    if (!ac->load(it->second.data(), it->second.size())) {
+                    if (!ac->deserialize(it->second.data(), it->second.size())) {
                         delete ac;
                     } else {
                         this->entities_.push_back(ac);
@@ -352,7 +352,7 @@ namespace bl {
     void chunk::load_hsa(const bl::raw_chunk& rc) {
         auto raw = rc.get_normal_key(chunk_key::HardCodedSpawnAreas);
         if (raw.empty()) return;
-        this->HSAs_.from_raw(raw);
+        this->HSAs_.deserialize(raw);
     }
 
     bool chunk::load_block_entities(const bl::raw_chunk& rc) {
@@ -375,10 +375,10 @@ namespace bl {
         bool read_ok = false;
         this->load_timings_.raw_read_ns = elapsed_ns([&] { read_ok = rc.read(level, policy); });
         if (!read_ok) return false;
-        return this->load_from_raw_chunk(rc, policy);
+        return this->deserialize(rc, policy);
     }
 
-    bool chunk::load_from_raw_chunk(const bl::raw_chunk& rc, chunk_load_policy policy) {
+    bool chunk::deserialize(const bl::raw_chunk& rc, chunk_load_policy policy) {
         this->chunk_format_ = rc.chunk_format();
         if (has_flag(policy, chunk_load_policy::Terrain)) {
             this->load_timings_.subchunk_decode_ns += elapsed_ns([&] { this->load_subchunks(rc); });

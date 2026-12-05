@@ -10,7 +10,7 @@
 
 namespace bl {
 
-    bool actor::load(const byte_t* data, size_t len) {
+    bool actor::deserialize(const byte_t* data, size_t len) {
         auto parsed = bl::nbt::parse_all(std::span<const byte_t>(data, len));
         if (!parsed) {
             LOG_F(ERROR, "Invalid Actor: %s", bl::nbt::parse_error_to_string(parsed.error_code));
@@ -36,13 +36,13 @@ namespace bl {
             printf("=============================\n");
         }
     }
-    bool actor::load_from_nbt(bl::nbt::compound_tag* nbt) {
+    bool actor::deserialize(const bl::nbt::compound_tag* nbt) {
         if (!this->preload(nbt)) return false;
         this->root_ = dynamic_cast<bl::nbt::compound_tag*>(nbt->copy());
         return true;
     }
 
-    bool actor::load_from_nbt_owned(bl::nbt::compound_tag* nbt) {
+    bool actor::deserialize_owned(bl::nbt::compound_tag* nbt) {
         if (!this->preload(nbt)) return false;
         this->root_ = nbt;
         this->loaded_ = true;
@@ -70,7 +70,7 @@ namespace bl {
         return vec3{*x, *y, *z};
     }
 
-    bool actor::preload(bl::nbt::compound_tag* root) {
+    bool actor::preload(const bl::nbt::compound_tag* root) {
         if (!root) return false;
         bool read_pos = false;
         bool read_uid = false;
@@ -82,7 +82,7 @@ namespace bl {
 
         auto it2 = root->value.find("identifier");
         if (it2 != root->value.end()) {
-            auto* id_tag = dynamic_cast<bl::nbt::string_tag*>(it2->second);
+            const auto* id_tag = dynamic_cast<const bl::nbt::string_tag*>(it2->second);
             if (id_tag) {
                 this->identifier_ = id_tag->value;
                 read_identifier = true;
@@ -90,7 +90,7 @@ namespace bl {
         }
         auto it3 = root->value.find("UniqueID");
         if (it3 != root->value.end()) {
-            auto lt = dynamic_cast<bl::nbt::long_tag*>(it3->second);
+            const auto* lt = dynamic_cast<const bl::nbt::long_tag*>(it3->second);
             if (lt) {
                 this->uid_ = lt->value;
                 read_uid = true;

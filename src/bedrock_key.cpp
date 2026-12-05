@@ -94,7 +94,7 @@ namespace bl {
     }
 
     std::string actor_digest_key::to_string() const { return this->cp.to_string(); }
-    std::string actor_digest_key::to_raw() const {
+    std::string actor_digest_key::serialize() const {
         if (!this->cp.valid()) return "";
         size_t sz = 8;
         if (cp.dim != 0) sz = 12;
@@ -149,9 +149,9 @@ namespace bl {
         }
         return res;
     }
-    std::string village_key::to_raw() const {
+    std::string village_key::serialize() const {
         if (!this->valid()) return {};
-        // Preserve the dimension segment so parse(to_raw(k)) round-trips.
+        // Preserve the dimension segment so parse(serialize(k)) round-trips.
         if (this->dim == 1 || this->dim == 2) {
             return std::string(storage_key::village) + (this->dim == 1 ? "Nether" : "TheEnd") + "_" + this->uuid + "_" +
                    village_key_type_to_str(this->type);
@@ -182,7 +182,7 @@ namespace bl {
         return "[" + this->cp.to_string() + "] " + type_info + " " + index_info;
     }
 
-    std::string chunk_key::to_raw() const {
+    std::string chunk_key::serialize() const {
         size_t sz = 9;
         if (this->type == SubChunkTerrain) sz += 1;
         if (this->cp.dim != 0 || this->type == JigsawStructureBlueprint) sz += 4;
@@ -217,7 +217,7 @@ namespace bl {
     // Each area uses 25 bytes: six int32 coordinates and one type byte.
     static constexpr size_t HSA_AREA_SIZE = 24 + 1;
 
-    bool hardcoded_spawn_area_list::from_raw(std::string_view raw) {
+    bool hardcoded_spawn_area_list::deserialize(std::string_view raw) {
         this->areas_.clear();
         if (raw.size() < 4) return false;
         const int32_t count = binary::read_i32_le(raw.data());
@@ -243,7 +243,7 @@ namespace bl {
         return true;
     }
 
-    std::string hardcoded_spawn_area_list::to_raw() const {
+    std::string hardcoded_spawn_area_list::serialize() const {
         std::string raw;
         raw.reserve(4 + this->areas_.size() * HSA_AREA_SIZE);
         int32_t count = static_cast<int32_t>(this->areas_.size());

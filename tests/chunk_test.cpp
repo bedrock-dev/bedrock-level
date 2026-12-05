@@ -66,7 +66,7 @@ class ChunkBenchmark : public ::testing::Test {
             auto raw = bl::utils::read_file(f);
             if (raw.empty()) continue;
             bl::raw_chunk rc;
-            if (rc.from_raw(raw)) {
+            if (rc.deserialize(raw)) {
                 raw_bytes_.push_back(std::move(raw));
                 chunks_.push_back(std::move(rc));
             }
@@ -79,7 +79,7 @@ class ChunkBenchmark : public ::testing::Test {
 };
 
 // BCHK deserialize: bytes -> raw_chunk
-TEST_F(ChunkBenchmark, FromRawAll) {
+TEST_F(ChunkBenchmark, DeserializeRawChunks) {
     constexpr int ROUNDS = 5;
     auto start = steady_clock_t::now();
     size_t total_bytes = 0;
@@ -87,40 +87,40 @@ TEST_F(ChunkBenchmark, FromRawAll) {
         total_bytes = 0;
         for (auto& raw : raw_bytes_) {
             bl::raw_chunk rc;
-            ASSERT_TRUE(rc.from_raw(raw));
+            ASSERT_TRUE(rc.deserialize(raw));
             total_bytes += raw.size();
         }
     }
     auto elapsed_ms = std::chrono::duration<double, std::milli>(steady_clock_t::now() - start).count();
-    std::cout << "from_raw " << raw_bytes_.size() << " chunks -> " << total_bytes << " bytes in " << elapsed_ms << " ms ("
+    std::cout << "deserialize " << raw_bytes_.size() << " chunks -> " << total_bytes << " bytes in " << elapsed_ms << " ms ("
               << elapsed_ms / ROUNDS << " ms/round)\n";
     EXPECT_GT(total_bytes, 0u);
 }
 
 // BCHK serialize: raw_chunk -> bytes
-TEST_F(ChunkBenchmark, ToRawAll) {
+TEST_F(ChunkBenchmark, SerializeRawChunks) {
     constexpr int ROUNDS = 5;
     auto start = steady_clock_t::now();
     size_t total_bytes = 0;
     for (int round = 0; round < ROUNDS; round++) {
         total_bytes = 0;
         for (auto& rc : chunks_) {
-            total_bytes += rc.to_raw().size();
+            total_bytes += rc.serialize().size();
         }
     }
     auto elapsed_ms = std::chrono::duration<double, std::milli>(steady_clock_t::now() - start).count();
-    std::cout << "to_raw " << chunks_.size() << " chunks -> " << total_bytes << " bytes in " << elapsed_ms << " ms (" << elapsed_ms / ROUNDS
+    std::cout << "serialize " << chunks_.size() << " chunks -> " << total_bytes << " bytes in " << elapsed_ms << " ms (" << elapsed_ms / ROUNDS
               << " ms/round)\n";
     EXPECT_GT(total_bytes, 0u);
 }
 
-// from_raw -> to_raw must reproduce the input bytes exactly
+// deserialize -> serialize must reproduce the input bytes exactly
 TEST_F(ChunkBenchmark, RoundTripBytes) {
     size_t ok = 0;
     for (auto& raw : raw_bytes_) {
         bl::raw_chunk rc;
-        ASSERT_TRUE(rc.from_raw(raw));
-        auto reencoded = rc.to_raw();
+        ASSERT_TRUE(rc.deserialize(raw));
+        auto reencoded = rc.serialize();
         if (reencoded == raw) ok++;
     }
     std::cout << "round trip ok: " << ok << "/" << raw_bytes_.size() << "\n";
@@ -128,7 +128,7 @@ TEST_F(ChunkBenchmark, RoundTripBytes) {
 }
 
 // deep parse: raw_chunk -> chunk (subchunks, biomes, entities, NBT palettes)
-TEST_F(ChunkBenchmark, LoadFromRawAll) {
+TEST_F(ChunkBenchmark, DeserializeChunks) {
     constexpr int ROUNDS = 5;
     auto start = steady_clock_t::now();
     size_t loaded = 0;
@@ -136,12 +136,12 @@ TEST_F(ChunkBenchmark, LoadFromRawAll) {
         loaded = 0;
         for (auto& rc : chunks_) {
             auto* c = new bl::chunk(rc.pos());
-            if (c->load_from_raw_chunk(rc)) loaded++;
+            if (c->deserialize(rc)) loaded++;
             delete c;
         }
     }
     auto elapsed_ms = std::chrono::duration<double, std::milli>(steady_clock_t::now() - start).count();
-    std::cout << "load_from_raw_chunk " << chunks_.size() << " chunks -> " << loaded << " loaded in " << elapsed_ms << " ms ("
+    std::cout << "deserialize " << chunks_.size() << " chunks -> " << loaded << " loaded in " << elapsed_ms << " ms ("
               << elapsed_ms / ROUNDS << " ms/round)\n";
     EXPECT_GT(loaded, 0u);
 }
@@ -151,7 +151,7 @@ TEST_F(ChunkBenchmark, ScanBlocksFast) {
     std::vector<bl::chunk*> loaded;
     for (auto& rc : chunks_) {
         auto* c = new bl::chunk(rc.pos());
-        if (c->load_from_raw_chunk(rc)) {
+        if (c->deserialize(rc)) {
             loaded.push_back(c);
         } else {
             delete c;
@@ -187,7 +187,7 @@ TEST_F(ChunkBenchmark, ScanBlocksFast) {
 TEST_F(ChunkBenchmark, BlockNameConsistent) {
     for (auto& rc : chunks_) {
         auto* c = new bl::chunk(rc.pos());
-        if (!c->load_from_raw_chunk(rc)) {
+        if (!c->deserialize(rc)) {
             delete c;
             continue;
         }
@@ -309,9 +309,9 @@ TEST(ChunkBlockEdit, RawChunkYRangeIgnoresEmptyPayloads) {
 
     bl::chunk c(bl::chunk_pos(0, 0, 0));
     set_named_block(c, 0, 20, 0, "minecraft:stone");  // sub-chunk 1 only
-    const auto out = c.to_raw_chunk();
+    const auto out = c.serialize();
 
-    // to_raw_chunk writes only the sub-chunks that exist, so the range is exactly that one.
+    // serialize writes only the sub-chunks that exist, so the range is exactly that one.
     EXPECT_EQ(out.get_y_range(), std::make_pair(16, 31));
 }
 
@@ -322,7 +322,7 @@ TEST_F(ChunkBenchmark, CompactLoadedChunkIsStable) {
     for (auto& rc : chunks_) {
         if (checked >= 5) break;
         auto* c = new bl::chunk(rc.pos());
-        if (!c->load_from_raw_chunk(rc)) {
+        if (!c->deserialize(rc)) {
             delete c;
             continue;
         }
@@ -344,13 +344,13 @@ TEST_F(ChunkBenchmark, CompactLoadedChunkIsStable) {
     }
 }
 
-// to_raw_chunk must produce a self-contained chunk: the version marker the game gates the chunk
+// serialize must produce a self-contained chunk: the version marker the game gates the chunk
 // on, a finalized state, and terrain a fresh chunk can read back.
-TEST(ChunkBlockEdit, ToRawChunkRoundTrips) {
+TEST(ChunkBlockEdit, SerializeRoundTrips) {
     const bl::chunk_pos pos(0, 0, 0);
     bl::chunk c(pos);
     set_named_block(c, 3, 4, 5, "minecraft:stone");
-    const auto raw = c.to_raw_chunk();
+    const auto raw = c.serialize();
 
     EXPECT_FALSE(raw.get_sub_chunk(0).empty()) << "terrain must have been written";
     ASSERT_EQ(raw.get_normal_key(bl::chunk_key::VersionNew).size(), 1u) << "the version marker gates the chunk";
@@ -360,21 +360,21 @@ TEST(ChunkBlockEdit, ToRawChunkRoundTrips) {
     EXPECT_EQ(raw.get_normal_key(bl::chunk_key::FinalizedState)[0], 2) << "FinalizedState is an int32 fixed at 2";
 
     bl::chunk reloaded(pos);
-    ASSERT_TRUE(reloaded.load_from_raw_chunk(raw, bl::chunk_load_policy::Terrain));
+    ASSERT_TRUE(reloaded.deserialize(raw, bl::chunk_load_policy::Terrain));
     EXPECT_EQ(reloaded.get_block_name(3, 4, 5), "minecraft:stone");
     EXPECT_EQ(reloaded.get_block_name(0, 0, 0), "minecraft:air");
 }
 
 // An old-format chunk keeps its layout: the version marker is the legacy key and the sub-chunks
 // it builds inherit the v8 header.
-TEST(ChunkBlockEdit, ToRawChunkKeepsOldFormat) {
+TEST(ChunkBlockEdit, SerializeKeepsOldFormat) {
     bl::raw_chunk source(bl::chunk_pos(0, 0, 0));
     source.set_chunk_format(bl::LevelChunkFormat::V1_12_0);
 
     bl::chunk c(bl::chunk_pos(0, 0, 0));
-    ASSERT_TRUE(c.load_from_raw_chunk(source, bl::chunk_load_policy::Terrain));
+    ASSERT_TRUE(c.deserialize(source, bl::chunk_load_policy::Terrain));
     set_named_block(c, 1, 5, 1, "minecraft:stone");
-    const auto raw = c.to_raw_chunk();
+    const auto raw = c.serialize();
 
     EXPECT_TRUE(raw.get_normal_key(bl::chunk_key::VersionNew).empty()) << "V1_12_0 is not a new-format chunk";
     ASSERT_EQ(raw.get_normal_key(bl::chunk_key::VersionOld).size(), 1u);
@@ -383,8 +383,8 @@ TEST(ChunkBlockEdit, ToRawChunkKeepsOldFormat) {
     EXPECT_EQ(raw.chunk_format(), bl::LevelChunkFormat::V1_12_0);
 }
 
-// to_raw_chunk compacts, so terrain built by per-block set_block writes in compact form.
-TEST(ChunkBlockEdit, ToRawChunkCompacts) {
+// serialize compacts, so terrain built by per-block set_block writes in compact form.
+TEST(ChunkBlockEdit, SerializeCompacts) {
     bl::chunk c(bl::chunk_pos(0, 0, 0));
     for (int x = 0; x < 16; x++) {
         for (int z = 0; z < 16; z++) {
@@ -394,26 +394,26 @@ TEST(ChunkBlockEdit, ToRawChunkCompacts) {
         }
     }
 
-    const auto raw = c.to_raw_chunk();
+    const auto raw = c.serialize();
 
     // 4096 un-deduplicated appends would be ~100 KB; compacted this is a couple hundred bytes.
     EXPECT_GT(raw.get_sub_chunk(0).size(), 0u);
-    EXPECT_LT(raw.get_sub_chunk(0).size(), 200u) << "to_raw_chunk did not compact";
+    EXPECT_LT(raw.get_sub_chunk(0).size(), 200u) << "serialize did not compact";
 }
 
 // A block entity written through set_block_entity has to reach the raw_chunk payload, which
 // is how an imported structure gets its chests and signs into the level. Positions in that
 // payload are world-space.
-TEST(ChunkBlockEdit, ToRawChunkWritesBlockEntities) {
+TEST(ChunkBlockEdit, SerializeWritesBlockEntities) {
     const bl::chunk_pos pos(2, -3, 0);
     bl::raw_chunk raw(pos);
 
     bl::chunk c(pos);
-    ASSERT_TRUE(c.load_from_raw_chunk(raw));  // block entities must be part of the load
+    ASSERT_TRUE(c.deserialize(raw));  // block entities must be part of the load
     auto* chest = make_block_tag("minecraft:chest");
     c.set_block_entity(3, 70, 4, chest);
     delete chest;
-    const auto out = c.to_raw_chunk();
+    const auto out = c.serialize();
 
     const auto payload = out.get_normal_key(bl::chunk_key::BlockEntity);
     ASSERT_FALSE(payload.empty()) << "block entities must be written back";
@@ -428,14 +428,14 @@ TEST(ChunkBlockEdit, ToRawChunkWritesBlockEntities) {
 // A chunk loaded without chunk_load_policy::BlockActor never saw the payload, so it must not
 // appear in the output: raw_chunk::write only touches the keys a chunk holds, which is what
 // keeps the stored payload in the level alive.
-TEST(ChunkBlockEdit, ToRawChunkSkipsUnloadedBlockEntities) {
+TEST(ChunkBlockEdit, SerializeSkipsUnloadedBlockEntities) {
     const bl::chunk_pos pos(0, 0, 0);
     bl::raw_chunk raw(pos);
     raw.set_normal(bl::chunk_key::BlockEntity, "existing-payload");
 
     bl::chunk c(pos);
-    ASSERT_TRUE(c.load_from_raw_chunk(raw, bl::chunk_load_policy::Terrain));
-    const auto out = c.to_raw_chunk();
+    ASSERT_TRUE(c.deserialize(raw, bl::chunk_load_policy::Terrain));
+    const auto out = c.serialize();
 
     EXPECT_TRUE(out.get_normal_key(bl::chunk_key::BlockEntity).empty());
 }
@@ -523,7 +523,7 @@ TEST(ChunkBlockEdit, AddActorRejectsIncompleteTag) {
 
 // An actor added through add_actor has to reach the raw_chunk, which is how the level indexes
 // entities: a new-version chunk stores one "actorprefix<key>" entry per actor plus a digest.
-TEST(ChunkBlockEdit, ToRawChunkWritesActors) {
+TEST(ChunkBlockEdit, SerializeWritesActors) {
     const bl::chunk_pos pos(0, 0, 0);
     bl::raw_chunk source(pos);
     // built from scratch, so nothing told it which entity layout to write
@@ -531,13 +531,13 @@ TEST(ChunkBlockEdit, ToRawChunkWritesActors) {
 
     bl::bedrock_level level;
     bl::chunk c(pos);
-    ASSERT_TRUE(c.load_from_raw_chunk(source, bl::chunk_load_policy::Terrain | bl::chunk_load_policy::Actor));
+    ASSERT_TRUE(c.deserialize(source, bl::chunk_load_policy::Terrain | bl::chunk_load_policy::Actor));
     ASSERT_EQ(c.chunk_format(), bl::LevelChunkFormat::V1_18_3IndividualActorStorage);
 
     auto* pig = make_actor_tag("minecraft:pig", 8.0f, 70.0f, 8.0f, 777);
     ASSERT_TRUE(c.add_actor(level, pig, {8.5f, 70.0f, 9.5f}));
     delete pig;
-    const auto raw = c.to_raw_chunk();
+    const auto raw = c.serialize();
 
     ASSERT_EQ(raw.get_entities().size(), 1u) << "the actor must be indexed by its storage key";
     ASSERT_EQ(raw.get_actor_digest().size(), 8u) << "one actor means one 8-byte digest entry";
@@ -556,7 +556,7 @@ TEST(ChunkBlockEdit, ToRawChunkWritesActors) {
 
     // ... and the level must be able to read it back as a chunk entity
     bl::chunk reloaded(pos);
-    ASSERT_TRUE(reloaded.load_from_raw_chunk(raw));
+    ASSERT_TRUE(reloaded.deserialize(raw));
     ASSERT_EQ(reloaded.entities().size(), 1u);
     EXPECT_EQ(reloaded.entities()[0]->identifier(), "minecraft:pig");
     for (auto* tag : parsed.roots) delete tag;
@@ -564,41 +564,41 @@ TEST(ChunkBlockEdit, ToRawChunkWritesActors) {
 
 // Same guard as block entities: a chunk loaded without chunk_load_policy::Actor never saw the
 // entity payload, so it must not appear in the output and end up overwriting the stored one.
-TEST(ChunkBlockEdit, ToRawChunkSkipsUnloadedActors) {
+TEST(ChunkBlockEdit, SerializeSkipsUnloadedActors) {
     const bl::chunk_pos pos(0, 0, 0);
     bl::raw_chunk source(pos);
 
     bl::bedrock_level level;
     bl::chunk writer(pos);
-    ASSERT_TRUE(writer.load_from_raw_chunk(source, bl::chunk_load_policy::Terrain | bl::chunk_load_policy::Actor));
+    ASSERT_TRUE(writer.deserialize(source, bl::chunk_load_policy::Terrain | bl::chunk_load_policy::Actor));
     auto* pig = make_actor_tag("minecraft:pig", 8.0f, 70.0f, 8.0f, 777);
     ASSERT_TRUE(writer.add_actor(level, pig, {8.0f, 70.0f, 8.0f}));
     delete pig;
-    const auto loaded = writer.to_raw_chunk();
+    const auto loaded = writer.serialize();
     ASSERT_EQ(loaded.get_entities().size(), 1u);
 
     bl::chunk terrain_only(pos);
-    ASSERT_TRUE(terrain_only.load_from_raw_chunk(loaded, bl::chunk_load_policy::Terrain));
+    ASSERT_TRUE(terrain_only.deserialize(loaded, bl::chunk_load_policy::Terrain));
     set_named_block(terrain_only, 0, 0, 0, "minecraft:stone");
-    const auto edited = terrain_only.to_raw_chunk();
+    const auto edited = terrain_only.serialize();
 
     EXPECT_TRUE(edited.get_entities().empty()) << "an edit that never read the entities must not write them";
     EXPECT_TRUE(edited.get_actor_digest().empty());
 }
 
-// Bytes produced by to_raw_chunk must be a valid SubChunkTerrain payload on their own.
-TEST(ChunkBlockEdit, ToRawChunkOutputIsLoadable) {
+// Bytes produced by serialize must be a valid SubChunkTerrain payload on their own.
+TEST(ChunkBlockEdit, SerializeOutputIsLoadable) {
     bl::chunk c(bl::chunk_pos(0, 0, 0));
     set_named_block(c, 1, -1, 2, "minecraft:gold_block");
 
-    const auto raw = c.to_raw_chunk();
+    const auto raw = c.serialize();
 
     const auto payload = raw.get_sub_chunk(-1);
     ASSERT_FALSE(payload.empty());
 
     bl::sub_chunk sub;
     sub.set_y_index(-1);
-    ASSERT_TRUE(sub.load(reinterpret_cast<const byte_t*>(payload.data()), payload.size()));
+    ASSERT_TRUE(sub.deserialize(reinterpret_cast<const byte_t*>(payload.data()), payload.size()));
     EXPECT_EQ(sub.version(), static_cast<uint8_t>(bl::SubChunkVersion::V9));
     EXPECT_EQ(sub.y_index(), -1);
     EXPECT_EQ(sub.get_block_name(1, 15, 2, 0), "minecraft:gold_block") << "y=-1 is offset 15 of sub-chunk -1";
@@ -657,7 +657,7 @@ TEST_F(ChunkBenchmark, FillBlocksIntoLoadedChunk) {
     for (auto& rc : chunks_) {
         if (checked >= 5) break;
         auto* c = new bl::chunk(rc.pos());
-        if (!c->load_from_raw_chunk(rc)) {
+        if (!c->deserialize(rc)) {
             delete c;
             continue;
         }
@@ -690,7 +690,7 @@ TEST_F(ChunkBenchmark, SetBlockIntoLoadedChunk) {
     for (auto& rc : chunks_) {
         if (checked >= 5) break;
         auto* c = new bl::chunk(rc.pos());
-        if (!c->load_from_raw_chunk(rc)) {
+        if (!c->deserialize(rc)) {
             delete c;
             continue;
         }
