@@ -171,7 +171,7 @@ TEST(McStructure, ParseTestFile) {
     }
 }
 
-TEST(McStructure, SpanParserMatchesNbtTreeParser) {
+TEST(McStructure, ParsedNbtRootFeedsSpanParser) {
     const auto raw = load_mcstructure();
     ASSERT_FALSE(raw.empty());
     const auto data = std::span<const byte_t>(raw.data(), raw.size());

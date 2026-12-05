@@ -595,102 +595,15 @@ namespace bl {
     }
 
     mcstructure parse_mcstructure(const bl::nbt::compound_tag& source) {
-        mcstructure result;
-        // get_by_path() is non-const; the root is only read and its tags are copied.
-        auto* root = const_cast<bl::nbt::compound_tag*>(&source);
-
-        auto* format_version_tag = root->get("format_version");
-        auto* format_version = format_version_tag ? format_version_tag->as<bl::nbt::int_tag*>() : nullptr;
-        if (!format_version) {
-            LOG_F(ERROR, "Invalid mcstructure: missing format_version");
-            return result;
+        try {
+            const std::string raw = source.serialize();
+            return parse_mcstructure(std::span<const byte_t>(reinterpret_cast<const byte_t*>(raw.data()), raw.size()));
+        } catch (const std::bad_alloc&) {
+            LOG_F(ERROR, "Cannot serialize mcstructure NBT: resource exhausted");
+        } catch (const std::length_error&) {
+            LOG_F(ERROR, "Cannot serialize mcstructure NBT: invalid length");
         }
-        result.version_ = format_version->value;
-        auto read_vec3 = [](bl::nbt::list_tag* list) {
-            block_pos pos;
-            if (!list || list->value.size() < 3) return pos;
-            if (auto* x = list->value[0]->as<bl::nbt::int_tag*>(); x) pos.x = x->value;
-            if (auto* y = list->value[1]->as<bl::nbt::int_tag*>(); y) pos.y = y->value;
-            if (auto* z = list->value[2]->as<bl::nbt::int_tag*>(); z) pos.z = z->value;
-            return pos;
-        };
-        auto get_list = [&](const char* path) -> bl::nbt::list_tag* {
-            auto* tag = root->get_by_path(path);
-            return tag ? tag->as<bl::nbt::list_tag*>() : nullptr;
-        };
-        auto get_compound = [&](const char* path) -> bl::nbt::compound_tag* {
-            auto* tag = root->get_by_path(path);
-            return tag ? tag->as<bl::nbt::compound_tag*>() : nullptr;
-        };
-
-        const auto size = read_vec3(get_list("size"));
-        result.size_x_ = size.x;
-        result.size_y_ = size.y;
-        result.size_z_ = size.z;
-        result.origin_ = read_vec3(get_list("structure_world_origin"));
-
-        // Version 1 uses ListTag<IntTag>; version 2 uses ListTag<IntArrayTag>.
-        if (auto* bi = get_list("structure.block_indices")) {
-            for (int layer = 0; layer < 2 && layer < static_cast<int>(bi->value.size()); layer++) {
-                if (auto* layer_array = bi->value[layer]->as<bl::nbt::int_array_tag*>(); layer_array) {
-                    result.layers_[layer] = layer_array->value;
-                    continue;
-                }
-                if (auto* layer_list = bi->value[layer]->as<bl::nbt::list_tag*>(); layer_list) {
-                    auto& indices = result.layers_[layer];
-                    indices.clear();
-                    indices.reserve(layer_list->value.size());
-                    for (auto* item : layer_list->value) {
-                        auto* it = item->as<bl::nbt::int_tag*>();
-                        indices.push_back(it ? it->value : -1);
-                    }
-                }
-            }
-        }
-
-        if (!result.finalize()) {
-            LOG_F(ERROR, "Cannot parse mcstructure: invalid version or structure size");
-            return {};
-        }
-
-        if (auto* e_list = get_list("structure.entities")) {
-            result.entities_.reserve(e_list->value.size());
-            for (auto* child : e_list->value) {
-                if (auto* e = child->as<bl::nbt::compound_tag*>(); e) {
-                    result.entities_.push_back(static_cast<bl::nbt::compound_tag*>(e->copy()));
-                }
-            }
-        }
-
-        if (auto* bp_list = get_list("structure.palette.default.block_palette")) {
-            result.palette_.reserve(bp_list->value.size());
-            for (auto* child : bp_list->value) {
-                if (auto* comp = child->as<bl::nbt::compound_tag*>(); comp) {
-                    result.palette_.push_back(make_palette_entry(static_cast<bl::nbt::compound_tag*>(comp->copy())));
-                }
-            }
-        }
-
-        if (auto* bpd = get_compound("structure.palette.default.block_position_data")) {
-            for (auto& kv : bpd->value) {
-                size_t flat = 0;
-                try {
-                    flat = static_cast<size_t>(std::stoull(kv.first));
-                } catch (...) {
-                    continue;
-                }
-                auto* entry = kv.second->as<bl::nbt::compound_tag*>();
-                if (!entry) continue;
-                if (auto* be = entry->get("block_entity_data"); be) {
-                    if (auto* comp = be->as<bl::nbt::compound_tag*>(); comp) {
-                        result.block_entities_.push_back(static_cast<bl::nbt::compound_tag*>(comp->copy()));
-                        result.block_entity_local_positions_.push_back(block_pos_from_flat_index(flat, result.size_y_, result.size_z_));
-                    }
-                }
-            }
-        }
-
-        return result;
+        return {};
     }
 
     mcstructure::~mcstructure() {
