@@ -33,7 +33,7 @@ int main() {
     std::vector<std::vector<bl::color>> cm(H * 16, std::vector<bl::color>(W * 16, bl::color()));
     for (int x = minP.x; x <= maxP.x; x++) {
         for (int z = minP.z; z <= maxP.z; z++) {
-            auto *chunk = level.get_chunk({x, z, DIM});
+            auto chunk = level.read_chunk({x, z, DIM});
             if (chunk) {
                 auto sx = (x - minP.x) * 16;
                 auto sz = (z - minP.z) * 16;

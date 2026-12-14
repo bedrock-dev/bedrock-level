@@ -48,7 +48,9 @@ namespace bl {
         }
 
         const std::unordered_map<std::string, int>& custom_dimension_table() const { return custom_dimension_table_; }
-        chunk* get_chunk(const chunk_pos& cp, chunk_load_policy policy = chunk_load_policy::All);
+        [[nodiscard]] std::unique_ptr<chunk> read_chunk(const chunk_pos& cp, chunk_load_policy policy = chunk_load_policy::All);
+        /// Legacy ownership transfer. Prefer read_chunk for automatic cleanup.
+        [[nodiscard]] chunk* get_chunk(const chunk_pos& cp, chunk_load_policy policy = chunk_load_policy::All);
 
         bool load_raw(std::string_view key, std::string& value);
         void load_global_data();
@@ -69,7 +71,6 @@ namespace bl {
         static const std::string CUSTOM_DIM_TABLE_KEY;
 
        private:
-        chunk* load_chunk(const bl::chunk_pos& cp, chunk_load_policy policy);
         bool load_db();
         void load_dimension_name_id_table();
         /// Draw the high half of generated actor IDs.

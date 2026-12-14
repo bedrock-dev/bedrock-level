@@ -100,11 +100,15 @@ namespace bl {
         this->actor_uid_index = 1;
     }
 
+    std::unique_ptr<chunk> bedrock_level::read_chunk(const chunk_pos& cp, chunk_load_policy policy) {
+        if (!is_open()) return nullptr;
+        auto result = std::make_unique<chunk>(cp);
+        if (!result->load_data(*this, policy)) return nullptr;
+        return result;
+    }
+
     chunk* bedrock_level::get_chunk(const chunk_pos& cp, chunk_load_policy policy) {
-        if (!this->is_open()) {
-            return nullptr;
-        }
-        return this->load_chunk(cp, policy);
+        return read_chunk(cp, policy).release();
     }
 
     bool bedrock_level::load_raw(std::string_view key, std::string& value) {
@@ -172,16 +176,6 @@ namespace bl {
     }
 
     uint64_t bedrock_level::generate_actor_uid() { return (static_cast<uint64_t>(this->actor_uid_tag_) << 32) | this->actor_uid_index++; }
-
-    chunk* bedrock_level::load_chunk(const chunk_pos& cp, chunk_load_policy policy) {
-        auto* chunk = new bl::chunk(cp);
-        if (!chunk->load_data(*this, policy)) {
-            delete chunk;
-            return nullptr;
-        } else {
-            return chunk;
-        }
-    }
 
     bool bedrock_level::load_db() {  // NOLINT
         namespace fs = std::filesystem;
