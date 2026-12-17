@@ -15,7 +15,9 @@ namespace bl {
     inline constexpr std::string_view UNKNOWN_BLOCK_NAME{"minecraft:unknown"};
 
     [[nodiscard]] constexpr bool is_air_block_name(std::string_view name) noexcept { return name == "minecraft:air"; }
-    [[nodiscard]] constexpr bool is_water_block_name(std::string_view name) noexcept { return name == "minecraft:water"; }
+    [[nodiscard]] constexpr bool is_water_block_name(std::string_view name) noexcept {
+        return name == "minecraft:water" || name == "minecraft:flowing_water";
+    }
     [[nodiscard]] constexpr bool is_unknown_block_name(std::string_view name) noexcept { return name == UNKNOWN_BLOCK_NAME; }
     [[nodiscard]] constexpr bool is_structure_void_block_name(std::string_view name) noexcept { return name == "minecraft:structure_void"; }
 
